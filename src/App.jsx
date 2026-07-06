@@ -307,6 +307,7 @@ function CalendarView({ records, onSelectDate, selectedDate }) {
 /* ====== Record Card ====== */
 function RecordCard({ record, onPin, onFavorite, onDelete, onCopy, onEdit, onPreview, sq }) {
   const [exp, setExp] = useState(false)
+  const [confirmDel, setConfirmDel] = useState(false)
   const isLong = record.content.length > 150
   const txt = isLong && !exp ? record.content.slice(0,150)+"…" : record.content
 
@@ -329,17 +330,36 @@ function RecordCard({ record, onPin, onFavorite, onDelete, onCopy, onEdit, onPre
         fontSize:9,padding:"2px 8px 4px",borderRadius:"0 0 6px 6px",fontWeight:600,letterSpacing:1
       }}>置顶</div>}
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
-        <span style={{fontSize:11,color:"#B5A1A8",fontWeight:500}}>{fmtFull(record.created_at)}</span>
+        <div style={{display:"flex",alignItems:"center",gap:4}}>
+          <button onClick={()=>onCopy(record.content)} title="复制" style={{
+            background:"none",border:"none",cursor:"pointer",color:"#C9B8BF",padding:4,borderRadius:6,display:"flex"
+          }}><I.Copy/></button>
+          <span style={{fontSize:11,color:"#B5A1A8",fontWeight:500}}>{fmtFull(record.created_at)}</span>
+        </div>
         <div style={{display:"flex",gap:2}}>
           {[
             { icon: <I.Heart f={record.favorited}/>, fn: ()=>onFavorite(record.id, !record.favorited), c: record.favorited?"#E88CA5":"#C9B8BF", t: record.favorited?"取消收藏":"收藏" },
             { icon: <I.Edit/>, fn: ()=>onEdit(record), c: "#C9B8BF", t: "编辑" },
             { icon: <I.Pin f={record.pinned}/>, fn: ()=>onPin(record.id, !record.pinned), c: record.pinned?"#D4A5C9":"#C9B8BF", t: record.pinned?"取消置顶":"置顶" },
-            { icon: <I.Copy/>, fn: ()=>onCopy(record.content), c: "#C9B8BF", t: "复制" },
-            { icon: <I.Del/>, fn: ()=>onDelete(record.id), c: "#D4B8B8", t: "删除" },
           ].map((b,i) => <button key={i} onClick={b.fn} title={b.t} style={{
             background:"none",border:"none",cursor:"pointer",color:b.c,padding:4,borderRadius:6,display:"flex"
           }}>{b.icon}</button>)}
+          {confirmDel ? (
+            <span style={{display:"flex",alignItems:"center",gap:2,fontSize:11,marginLeft:2}}>
+              <button onClick={()=>{onDelete(record.id);setConfirmDel(false)}} style={{
+                background:"#E85050",color:"white",border:"none",borderRadius:6,
+                padding:"2px 8px",cursor:"pointer",fontSize:11,fontWeight:600
+              }}>确认</button>
+              <button onClick={()=>setConfirmDel(false)} style={{
+                background:"#F0EAE4",color:"#8A7A6D",border:"none",borderRadius:6,
+                padding:"2px 8px",cursor:"pointer",fontSize:11,fontWeight:500
+              }}>取消</button>
+            </span>
+          ) : (
+            <button onClick={()=>setConfirmDel(true)} title="删除" style={{
+              background:"none",border:"none",cursor:"pointer",color:"#E85050",padding:4,borderRadius:6,display:"flex"
+            }}><I.Del/></button>
+          )}
         </div>
       </div>
       <div style={{fontSize:14,lineHeight:1.75,color:"#4A3F4A",whiteSpace:"pre-wrap",wordBreak:"break-word",
