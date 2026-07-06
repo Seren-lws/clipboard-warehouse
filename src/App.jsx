@@ -347,7 +347,7 @@ function RecordCard({ record, onPin, onFavorite, onDelete, onCopy, onEdit, onPre
           {confirmDel ? (
             <span style={{display:"flex",alignItems:"center",gap:2,fontSize:11,marginLeft:2}}>
               <button onClick={()=>{onDelete(record.id);setConfirmDel(false)}} style={{
-                background:"#E85050",color:"white",border:"none",borderRadius:6,
+                background:"#C27070",color:"white",border:"none",borderRadius:6,
                 padding:"2px 8px",cursor:"pointer",fontSize:11,fontWeight:600
               }}>确认</button>
               <button onClick={()=>setConfirmDel(false)} style={{
@@ -357,7 +357,7 @@ function RecordCard({ record, onPin, onFavorite, onDelete, onCopy, onEdit, onPre
             </span>
           ) : (
             <button onClick={()=>setConfirmDel(true)} title="删除" style={{
-              background:"none",border:"none",cursor:"pointer",color:"#E85050",padding:4,borderRadius:6,display:"flex"
+              background:"none",border:"none",cursor:"pointer",color:"#C27070",padding:4,borderRadius:6,display:"flex"
             }}><I.Del/></button>
           )}
         </div>
