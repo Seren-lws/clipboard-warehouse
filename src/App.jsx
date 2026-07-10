@@ -330,14 +330,10 @@ function RecordCard({ record, onPin, onFavorite, onDelete, onCopy, onEdit, onPre
         fontSize:9,padding:"2px 8px 4px",borderRadius:"0 0 6px 6px",fontWeight:600,letterSpacing:1
       }}>置顶</div>}
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
-        <div style={{display:"flex",alignItems:"center",gap:4}}>
-          <button onClick={()=>onCopy(record.content)} title="复制" style={{
-            background:"none",border:"none",cursor:"pointer",color:"#C9B8BF",padding:4,borderRadius:6,display:"flex"
-          }}><I.Copy/></button>
-          <span style={{fontSize:11,color:"#B5A1A8",fontWeight:500}}>{fmtFull(record.created_at)}</span>
-        </div>
+        <span style={{fontSize:11,color:"#B5A1A8",fontWeight:500}}>{fmtFull(record.created_at)}</span>
         <div style={{display:"flex",gap:2}}>
           {[
+            { icon: <I.Copy/>, fn: ()=>onCopy(record.content), c: "#C9B8BF", t: "复制" },
             { icon: <I.Heart f={record.favorited}/>, fn: ()=>onFavorite(record.id, !record.favorited), c: record.favorited?"#E88CA5":"#C9B8BF", t: record.favorited?"取消收藏":"收藏" },
             { icon: <I.Edit/>, fn: ()=>onEdit(record), c: "#C9B8BF", t: "编辑" },
             { icon: <I.Pin f={record.pinned}/>, fn: ()=>onPin(record.id, !record.pinned), c: record.pinned?"#D4A5C9":"#C9B8BF", t: record.pinned?"取消置顶":"置顶" },
@@ -848,7 +844,7 @@ function MainApp() {
       if (calendarDate && fmt(r.created_at) !== calendarDate) return false
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase()
-        if (!r.content.toLowerCase().includes(q) && !r.tags.some(t=>t.toLowerCase().includes(q))) return false
+        if (!r.content.toLowerCase().includes(q) && !r.tags.some(t=>t.toLowerCase().includes(q)) && !(r.notes||"").toLowerCase().includes(q)) return false
       }
       return true
     })
