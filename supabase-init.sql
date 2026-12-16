@@ -31,6 +31,10 @@ create table if not exists custom_tags (
   created_at timestamptz default now()
 );
 
+-- 3.1 标签的颜色和分组（不填就自动配色、归到「未分组」）
+alter table custom_tags add column if not exists color text;
+alter table custom_tags add column if not exists group_name text;
+
 -- 4. 开启行级安全（RLS）：没登录的人什么都读不到、改不了
 alter table records enable row level security;
 alter table custom_tags enable row level security;

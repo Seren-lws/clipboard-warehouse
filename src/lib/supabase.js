@@ -77,7 +77,7 @@ export async function deleteRecord(id) {
 
 // ========== Custom Tags ==========
 
-export async function fetchCustomTags() {
+async function fetchTagNames() {
   const { data, error } = await supabase
     .from('custom_tags')
     .select('name')
@@ -86,10 +86,43 @@ export async function fetchCustomTags() {
   return (data || []).map(t => t.name)
 }
 
-export async function addCustomTag(name) {
+// 读取所有标签（带颜色和分组）。
+// 如果数据库还没加 color / group_name 两个字段，就退回只读名字，metaReady = false。
+export async function fetchCustomTags() {
+  const full = await supabase
+    .from('custom_tags')
+    .select('name, color, group_name')
+    .order('created_at', { ascending: true })
+  if (!full.error) {
+    return { tags: full.data || [], metaReady: true }
+  }
+  const names = await fetchTagNames()
+  return { tags: names.map(name => ({ name, color: null, group_name: null })), metaReady: false }
+}
+
+// meta: { color, group_name }，数据库还没加字段时传空对象
+export async function addCustomTag(name, meta = {}) {
   const { error } = await supabase
     .from('custom_tags')
-    .insert([{ name }])
+    .insert([{ name, ...meta }])
+  if (error) throw error
+}
+
+// 改某个标签的颜色或分组
+export async function updateTagMeta(name, patch) {
+  const { error } = await supabase
+    .from('custom_tags')
+    .update(patch)
+    .eq('name', name)
+  if (error) throw error
+}
+
+// 给整个分组改名（这个分组下所有标签一起改）
+export async function renameTagGroup(oldName, newName) {
+  const { error } = await supabase
+    .from('custom_tags')
+    .update({ group_name: newName })
+    .eq('group_name', oldName)
   if (error) throw error
 }
 
@@ -112,7 +145,7 @@ export async function renameCustomTag(oldName, newName) {
 // 只在第一次使用（标签表完全为空）时塞入默认标签。
 // 之前每次打开都会补回缺的默认标签，导致删掉的默认标签刷新后又冒出来。
 export async function seedDefaultTags(defaults) {
-  const existing = await fetchCustomTags()
+  const existing = await fetchTagNames()
   if (existing.length > 0) return existing
   const { error } = await supabase
     .from('custom_tags')

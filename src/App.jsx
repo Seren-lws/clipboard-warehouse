@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, Fragment } from "react"
 import {
   fetchRecords, createRecord, updateRecord, deleteRecord,
   fetchCustomTags, addCustomTag, deleteCustomTag, renameCustomTag, seedDefaultTags,
+  updateTagMeta, renameTagGroup,
   uploadImage, uploadFile, deleteStoredFiles,
   signIn, signOut, onAuthChange, getSession, getAccessToken
 } from "./lib/supabase"
@@ -17,7 +18,54 @@ const TAG_COLORS = {
   "碎碎念": "#C9A5A5", "梦": "#A5B8D4", "小说": "#D4C9A5", "工作": "#8FBCBB",
 }
 
-const getTagColor = (tag) => TAG_COLORS[tag] || "#B5A1D4"
+// 一组柔和、但彼此分得清的颜色，给标签挑色用（都是 6 位色值，后面会拼透明度）
+const TAG_PALETTE = [
+  "#7C9CB5", "#E8A87C", "#D4A5C9", "#95B8A2", "#B5A1D4", "#D9A441",
+  "#C98B8B", "#6FAFAE", "#C97FA0", "#8E9F6A", "#7FA7C9", "#D98E73",
+  "#A68BC2", "#B8A57A", "#7A9E8E", "#B0889E",
+]
+
+// 用户自己给标签设的颜色（从数据库读来，由 MainApp 每次渲染时同步）
+let tagColorLookup = {}
+function syncTagColors(tagList) {
+  const map = {}
+  tagList.forEach(t => { if (t.color) map[t.name] = t.color })
+  tagColorLookup = map
+}
+
+// 没设颜色的标签：按名字算出一个固定颜色，同一个标签永远同一种颜色
+function hashColor(name) {
+  let h = 0
+  for (const ch of name) h = (h * 31 + ch.codePointAt(0)) >>> 0
+  return TAG_PALETTE[h % TAG_PALETTE.length]
+}
+
+const getTagColor = (tag) => tagColorLookup[tag] || TAG_COLORS[tag] || hashColor(tag)
+
+// 新建标签时，挑一个目前用得最少的颜色，尽量不撞色
+function pickNewColor(tagList) {
+  const used = {}
+  tagList.forEach(t => { const c = getTagColor(t.name); used[c] = (used[c] || 0) + 1 })
+  let best = TAG_PALETTE[0]
+  for (const c of TAG_PALETTE) if ((used[c] || 0) < (used[best] || 0)) best = c
+  return best
+}
+
+// 把标签按分组排好：[{ group: "分组名" 或 null(未分组), tags: [标签名...] }]
+// 分组顺序 = 分组第一次出现的顺序；未分组放最后
+function groupTags(tagList) {
+  const order = []
+  const byGroup = {}
+  tagList.forEach(t => {
+    const g = t.group_name || null
+    const key = g ?? "__none__"
+    if (!byGroup[key]) { byGroup[key] = { group: g, tags: [] }; if (g) order.push(key) }
+    byGroup[key].tags.push(t.name)
+  })
+  const result = order.map(k => byGroup[k])
+  if (byGroup.__none__) result.push(byGroup.__none__)
+  return result
+}
 
 // Mark search keyword (pink) inside a piece of plain text
 function highlightQuery(text, q) {
@@ -120,12 +168,82 @@ function FormatTools({ text, onFormat }) {
   )
 }
 
+/* ====== Tag Picker：能搜索、按分组显示的标签选择器 ====== */
+function TagPicker({ tagList, counts, isActive, onToggle, showCounts, autoFocus }) {
+  const [q, setQ] = useState("")
+  const query = q.trim().toLowerCase()
+  const groups = groupTags(tagList)
+  const hasGroups = groups.some(g => g.group)
+
+  const shown = groups.map(g => {
+    // 搜分组名也算命中：整组都显示
+    const groupHit = query && g.group && g.group.toLowerCase().includes(query)
+    const tags = g.tags
+      .filter(t => !query || groupHit || t.toLowerCase().includes(query))
+      .sort((a, b) => (counts[b] || 0) - (counts[a] || 0))
+    return { ...g, tags }
+  }).filter(g => g.tags.length > 0)
+
+  return (
+    <div>
+      <div style={{display:"flex",alignItems:"center",gap:6,background:"#FFF8F2",borderRadius:10,
+        padding:"6px 10px",border:"1.5px solid #F0E6DF",marginBottom:10,color:"#C9B8BF"}}>
+        <I.Search/>
+        <input value={q} onChange={e=>setQ(e.target.value)} autoFocus={autoFocus}
+          placeholder="搜标签或分组…"
+          style={{flex:1,border:"none",outline:"none",background:"transparent",fontSize:12,
+            color:"#5D4E60",fontFamily:"inherit",minWidth:0}}/>
+        {q && <button onClick={()=>setQ("")} style={{background:"none",border:"none",cursor:"pointer",
+          color:"#C9B8BF",padding:0,display:"flex"}}><I.Close/></button>}
+      </div>
+      {shown.length === 0 ? (
+        <div style={{fontSize:12,color:"#C9B8BF",padding:"6px 2px"}}>没有叫「{q.trim()}」的标签</div>
+      ) : (
+        <div style={{display:"flex",flexDirection:"column",gap:10,maxHeight:300,overflowY:"auto"}}>
+          {shown.map(g => (
+            <div key={g.group ?? "__none__"}>
+              {hasGroups && <div style={{fontSize:11,color:"#B39DAD",fontWeight:600,marginBottom:6}}>
+                {g.group ?? "未分组"}
+              </div>}
+              <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+                {g.tags.map(tag => {
+                  const active = isActive(tag)
+                  const c = getTagColor(tag)
+                  return <button key={tag} onClick={()=>onToggle(tag)} style={{
+                    padding:"4px 12px",borderRadius:8,fontSize:12,fontWeight:500,border:"none",cursor:"pointer",
+                    transition:"all 0.2s",background:active?c:`${c}14`,color:active?"white":c,
+                    display:"flex",alignItems:"center",gap:4
+                  }}>
+                    {tag}
+                    {showCounts && counts[tag] > 0 && <span style={{fontSize:10,opacity:0.75,
+                      background:active?"rgba(255,255,255,0.25)":`${c}20`,padding:"1px 5px",borderRadius:6}}>{counts[tag]}</span>}
+                  </button>
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /* ====== Tag Manager Modal ====== */
-function TagManager({ tags, tagCounts, onAdd, onDelete, onRename, onClose }) {
+function TagManager({ tagList, tagCounts, metaReady, onAdd, onDelete, onRename, onUpdateMeta, onRenameGroup, onClose }) {
   const [v, setV] = useState("")
-  const [editing, setEditing] = useState(null)
+  const [newGroup, setNewGroup] = useState("")       // 新标签要放进的分组
+  const [editing, setEditing] = useState(null)       // 正在重命名的标签
   const [editVal, setEditVal] = useState("")
   const [confirmDel, setConfirmDel] = useState(null) // 正在确认删除的标签
+  const [colorOpen, setColorOpen] = useState(null)   // 正在挑颜色的标签
+  const [groupInputFor, setGroupInputFor] = useState(null) // 正在输入「新分组名」的标签
+  const [groupInputVal, setGroupInputVal] = useState("")
+  const [editingGroup, setEditingGroup] = useState(null)   // 正在改名的分组
+  const [groupNameVal, setGroupNameVal] = useState("")
+
+  const groups = groupTags(tagList)
+  const groupNames = groups.filter(g => g.group).map(g => g.group)
+  const metaOf = (name) => tagList.find(t => t.name === name) || {}
 
   const startRename = (tag) => { setEditing(tag); setEditVal(tag) }
   const confirmRename = () => {
@@ -134,63 +252,154 @@ function TagManager({ tags, tagCounts, onAdd, onDelete, onRename, onClose }) {
     }
     setEditing(null); setEditVal("")
   }
+  const doAdd = () => {
+    if (!v.trim()) return
+    onAdd(v.trim(), newGroup || null)
+    setV("")
+  }
+  const confirmGroupRename = () => {
+    const nv = groupNameVal.trim()
+    if (nv && nv !== editingGroup) onRenameGroup(editingGroup, nv)
+    setEditingGroup(null); setGroupNameVal("")
+  }
+  const confirmNewGroup = (tag) => {
+    const g = groupInputVal.trim()
+    if (g) onUpdateMeta(tag, { group_name: g })
+    setGroupInputFor(null); setGroupInputVal("")
+  }
+
+  const smallBtn = {background:"none",border:"none",cursor:"pointer",padding:0,display:"flex",flexShrink:0}
+  const selectStyle = {fontSize:11,color:"#8A7A6D",background:"white",border:"1px solid #EDE4DD",
+    borderRadius:6,padding:"2px 4px",outline:"none",fontFamily:"inherit",maxWidth:92,flexShrink:0,cursor:"pointer"}
 
   return (
     <div style={{position:"fixed",inset:0,background:"rgba(93,78,96,0.3)",zIndex:100,
       display:"flex",alignItems:"center",justifyContent:"center",backdropFilter:"blur(4px)"
     }} onClick={onClose}>
       <div onClick={e=>e.stopPropagation()} style={{
-        background:"#FFFBF7",borderRadius:20,padding:28,width:"min(360px, 92vw)",
-        boxShadow:"0 20px 60px rgba(93,78,96,0.2)"
+        background:"#FFFBF7",borderRadius:20,padding:24,width:"min(420px, 94vw)",
+        boxShadow:"0 20px 60px rgba(93,78,96,0.2)",maxHeight:"88vh",display:"flex",flexDirection:"column"
       }}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}>
           <h3 style={{margin:0,fontSize:16,color:"#5D4E60",fontWeight:600}}>管理标签</h3>
           <button onClick={onClose} style={{background:"none",border:"none",cursor:"pointer",color:"#B39DAD"}}><I.Close/></button>
         </div>
-        <div style={{display:"flex",gap:8,marginBottom:16}}>
+
+        {!metaReady && <div style={{fontSize:11,color:"#A89585",background:"#FAF3E8",borderRadius:10,
+          padding:"8px 12px",marginBottom:12,lineHeight:1.6,borderLeft:"3px solid #E8C07C"}}>
+          颜色和分组还不能保存：需要先在 Supabase 运行一小段 SQL（给标签表加两个字段）。现在看到的颜色是自动分配的。
+        </div>}
+
+        {/* 添加新标签 */}
+        <div style={{display:"flex",gap:6,marginBottom:12}}>
           <input value={v} onChange={e=>setV(e.target.value)}
-            onKeyDown={e=>{if(e.key==="Enter"&&v.trim()){onAdd(v.trim());setV("")}}}
+            onKeyDown={e=>{if(e.key==="Enter")doAdd()}}
             placeholder="添加新标签…"
-            style={{flex:1,padding:"8px 14px",borderRadius:10,border:"1.5px solid #EDE4DD",
+            style={{flex:1,minWidth:0,padding:"8px 12px",borderRadius:10,border:"1.5px solid #EDE4DD",
               fontSize:13,outline:"none",background:"#FFF8F2",color:"#5D4E60",fontFamily:"inherit"}}
           />
-          <button onClick={()=>{if(v.trim()){onAdd(v.trim());setV("")}}}
+          {metaReady && groupNames.length > 0 && <select value={newGroup} onChange={e=>setNewGroup(e.target.value)}
+            style={{...selectStyle,fontSize:12,padding:"0 4px",maxWidth:90}}>
+            <option value="">不分组</option>
+            {groupNames.map(g => <option key={g} value={g}>{g}</option>)}
+          </select>}
+          <button onClick={doAdd}
             style={{background:"#D4A5C9",color:"white",border:"none",borderRadius:10,
-              padding:"8px 14px",cursor:"pointer",fontSize:13,fontWeight:500}}>添加</button>
+              padding:"8px 14px",cursor:"pointer",fontSize:13,fontWeight:500,flexShrink:0}}>添加</button>
         </div>
-        <div style={{fontSize:11,color:"#C9B8BF",marginBottom:10}}>点击标签名可重命名</div>
-        <div style={{display:"flex",flexDirection:"column",gap:6,maxHeight:320,overflowY:"auto"}}>
-          {tags.map(tag => (
-            <div key={tag} style={{display:"flex",alignItems:"center",gap:8,padding:"8px 12px",
-              background:`${getTagColor(tag)}10`,borderRadius:10,fontSize:13}}>
-              {editing === tag ? (
-                <input value={editVal} onChange={e=>setEditVal(e.target.value)} autoFocus
-                  onKeyDown={e=>{if(e.key==="Enter")confirmRename();if(e.key==="Escape"){setEditing(null)}}}
-                  onBlur={confirmRename}
-                  style={{flex:1,padding:"2px 8px",borderRadius:6,border:"1.5px solid #D4A5C9",
-                    fontSize:13,outline:"none",background:"white",color:"#5D4E60",fontFamily:"inherit"}}/>
-              ) : (
-                <span onClick={()=>startRename(tag)} style={{flex:1,color:getTagColor(tag),cursor:"pointer",
-                  fontWeight:500}}>{tag}</span>
-              )}
-              {confirmDel === tag ? (
-                <span style={{display:"flex",alignItems:"center",gap:4,flexShrink:0,fontSize:11}}>
-                  <span style={{color:"#A89585"}}>
-                    {tagCounts[tag] ? `${tagCounts[tag]}条记录会摘掉它` : "确定删除？"}
+        <div style={{fontSize:11,color:"#C9B8BF",marginBottom:10,lineHeight:1.6}}>
+          点色块换颜色 · 点名字重命名{metaReady ? " · 右边下拉框换分组 · 点分组名可改名" : ""}
+        </div>
+
+        {/* 按分组列出所有标签 */}
+        <div style={{display:"flex",flexDirection:"column",gap:14,overflowY:"auto",flex:1,minHeight:0,paddingRight:2}}>
+          {groups.map(g => (
+            <div key={g.group ?? "__none__"}>
+              {(groupNames.length > 0) && <div style={{marginBottom:6}}>
+                {editingGroup && editingGroup === g.group ? (
+                  <input value={groupNameVal} onChange={e=>setGroupNameVal(e.target.value)} autoFocus
+                    onKeyDown={e=>{if(e.key==="Enter")confirmGroupRename();if(e.key==="Escape")setEditingGroup(null)}}
+                    onBlur={confirmGroupRename}
+                    style={{fontSize:12,fontWeight:600,padding:"2px 8px",borderRadius:6,border:"1.5px solid #D4A5C9",
+                      outline:"none",color:"#5D4E60",background:"white",fontFamily:"inherit"}}/>
+                ) : (
+                  <span onClick={()=>{ if (g.group && metaReady) { setEditingGroup(g.group); setGroupNameVal(g.group) } }}
+                    style={{fontSize:12,fontWeight:600,color:"#B39DAD",cursor:g.group&&metaReady?"pointer":"default"}}>
+                    {g.group ?? "未分组"} <span style={{fontWeight:400,color:"#D4C6CC"}}>· {g.tags.length}</span>
                   </span>
-                  <button onClick={()=>{onDelete(tag);setConfirmDel(null)}} style={{
-                    background:"#C27070",color:"white",border:"none",borderRadius:6,
-                    padding:"2px 8px",cursor:"pointer",fontSize:11,fontWeight:600
-                  }}>删除</button>
-                  <button onClick={()=>setConfirmDel(null)} style={{
-                    background:"#F0EAE4",color:"#8A7A6D",border:"none",borderRadius:6,
-                    padding:"2px 8px",cursor:"pointer",fontSize:11,fontWeight:500
-                  }}>取消</button>
-                </span>
-              ) : (
-                <button onClick={()=>setConfirmDel(tag)} title="删除标签" style={{background:"none",border:"none",cursor:"pointer",
-                  color:"#D4B8B8",padding:2,display:"flex",flexShrink:0,fontSize:16}}>×</button>
-              )}
+                )}
+              </div>}
+              <div style={{display:"flex",flexDirection:"column",gap:6}}>
+                {g.tags.map(tag => {
+                  const c = getTagColor(tag)
+                  const meta = metaOf(tag)
+                  return (
+                    <div key={tag} style={{background:`${c}10`,borderRadius:10,padding:"8px 10px"}}>
+                      <div style={{display:"flex",alignItems:"center",gap:8,fontSize:13}}>
+                        {/* 色块：点开挑颜色 */}
+                        <button onClick={()=>metaReady && setColorOpen(colorOpen===tag?null:tag)} title={metaReady?"换颜色":"运行 SQL 后才能换颜色"}
+                          style={{...smallBtn,width:16,height:16,borderRadius:8,background:c,
+                            cursor:metaReady?"pointer":"default",boxShadow:colorOpen===tag?`0 0 0 2px white, 0 0 0 4px ${c}`:"none"}}/>
+                        {editing === tag ? (
+                          <input value={editVal} onChange={e=>setEditVal(e.target.value)} autoFocus
+                            onKeyDown={e=>{if(e.key==="Enter")confirmRename();if(e.key==="Escape"){setEditing(null)}}}
+                            onBlur={confirmRename}
+                            style={{flex:1,minWidth:0,padding:"2px 8px",borderRadius:6,border:"1.5px solid #D4A5C9",
+                              fontSize:13,outline:"none",background:"white",color:"#5D4E60",fontFamily:"inherit"}}/>
+                        ) : (
+                          <span onClick={()=>startRename(tag)} style={{flex:1,minWidth:0,color:c,cursor:"pointer",
+                            fontWeight:500,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
+                            {tag}
+                            {tagCounts[tag] > 0 && <span style={{fontSize:10,color:"#C9B8BF",fontWeight:400,marginLeft:4}}>{tagCounts[tag]}</span>}
+                          </span>
+                        )}
+                        {/* 换分组 */}
+                        {metaReady && confirmDel !== tag && (groupInputFor === tag ? (
+                          <input value={groupInputVal} onChange={e=>setGroupInputVal(e.target.value)} autoFocus
+                            placeholder="新分组名"
+                            onKeyDown={e=>{if(e.key==="Enter")confirmNewGroup(tag);if(e.key==="Escape")setGroupInputFor(null)}}
+                            onBlur={()=>confirmNewGroup(tag)}
+                            style={{...selectStyle,width:80,cursor:"text"}}/>
+                        ) : (
+                          <select value={meta.group_name || ""} onChange={e=>{
+                              const val = e.target.value
+                              if (val === "__new__") { setGroupInputFor(tag); setGroupInputVal("") }
+                              else onUpdateMeta(tag, { group_name: val || null })
+                            }} style={selectStyle}>
+                            <option value="">不分组</option>
+                            {groupNames.map(gn => <option key={gn} value={gn}>{gn}</option>)}
+                            <option value="__new__">＋ 新分组…</option>
+                          </select>
+                        ))}
+                        {confirmDel === tag ? (
+                          <span style={{display:"flex",alignItems:"center",gap:4,flexShrink:0,fontSize:11}}>
+                            <span style={{color:"#A89585"}}>
+                              {tagCounts[tag] ? `${tagCounts[tag]}条记录会摘掉它` : "确定删除？"}
+                            </span>
+                            <button onClick={()=>{onDelete(tag);setConfirmDel(null)}} style={{
+                              background:"#C27070",color:"white",border:"none",borderRadius:6,
+                              padding:"2px 8px",cursor:"pointer",fontSize:11,fontWeight:600
+                            }}>删除</button>
+                            <button onClick={()=>setConfirmDel(null)} style={{
+                              background:"#F0EAE4",color:"#8A7A6D",border:"none",borderRadius:6,
+                              padding:"2px 8px",cursor:"pointer",fontSize:11,fontWeight:500
+                            }}>取消</button>
+                          </span>
+                        ) : (
+                          <button onClick={()=>setConfirmDel(tag)} title="删除标签" style={{...smallBtn,
+                            color:"#D4B8B8",padding:2,fontSize:16}}>×</button>
+                        )}
+                      </div>
+                      {/* 调色板 */}
+                      {colorOpen === tag && <div style={{display:"flex",flexWrap:"wrap",gap:8,marginTop:10,paddingLeft:24}}>
+                        {TAG_PALETTE.map(pc => <button key={pc} onClick={()=>{onUpdateMeta(tag,{color:pc});setColorOpen(null)}}
+                          style={{...smallBtn,width:22,height:22,borderRadius:11,background:pc,
+                            boxShadow:pc===c?`0 0 0 2px white, 0 0 0 4px ${pc}`:"none"}}/>)}
+                      </div>}
+                    </div>
+                  )
+                })}
+              </div>
             </div>
           ))}
         </div>
@@ -648,7 +857,8 @@ function LoginScreen({ onLogin }) {
 /* ====== Main App ====== */
 function MainApp() {
   const [records, setRecords] = useState([])
-  const [customTags, setCustomTags] = useState([])
+  const [tagList, setTagList] = useState([])        // [{ name, color, group_name }]
+  const [tagMetaReady, setTagMetaReady] = useState(true) // 数据库里有没有颜色/分组字段
   const [inputText, setInputText] = useState("")
   const [inputNotes, setInputNotes] = useState("")
   const [selectedTags, setSelectedTags] = useState([])
@@ -679,7 +889,8 @@ function MainApp() {
   const searchRef = useRef(null)
   const textareaRef = useRef(null)
 
-  const allTags = customTags
+  const allTags = tagList.map(t => t.name)
+  syncTagColors(tagList) // 让 getTagColor 用上用户自己挑的颜色
 
   // Load data in background - UI shows immediately
   useEffect(() => {
@@ -687,9 +898,10 @@ function MainApp() {
       try {
         // 只在第一次使用时塞默认标签；之后删掉的默认标签不会再自己回来
         const [recs] = await Promise.all([fetchRecords(), seedDefaultTags(DEFAULT_TAGS)])
-        const ct = await fetchCustomTags()
+        const { tags, metaReady } = await fetchCustomTags()
         setRecords(recs)
-        setCustomTags(ct)
+        setTagList(tags)
+        setTagMetaReady(metaReady)
       } catch (e) { console.error("Load error:", e) }
       setLoading(false)
     })()
@@ -842,18 +1054,36 @@ function MainApp() {
     setKeptImages([]); setKeptFiles([])
   }
 
-  const handleAddTag = async (name) => {
-    if (allTags.includes(name)) return
+  const handleAddTag = async (name, group) => {
+    if (allTags.includes(name)) { flash("标签已存在"); return }
     try {
-      await addCustomTag(name)
-      setCustomTags(prev => [...prev, name])
+      // 新标签挑一个用得最少的颜色；数据库没加字段时先不存颜色（会按名字自动配色）
+      const meta = tagMetaReady ? { color: pickNewColor(tagList), group_name: group || null } : {}
+      await addCustomTag(name, meta)
+      setTagList(prev => [...prev, { name, color: meta.color || null, group_name: meta.group_name || null }])
     } catch (e) { flash("添加失败") }
+  }
+
+  const handleUpdateTagMeta = async (name, patch) => {
+    try {
+      await updateTagMeta(name, patch)
+      setTagList(prev => prev.map(t => t.name === name ? { ...t, ...patch } : t))
+    } catch (e) { flash("保存失败") }
+  }
+
+  const handleRenameGroup = async (oldName, newName) => {
+    if (tagList.some(t => t.group_name === newName)) { flash("分组已存在"); return }
+    try {
+      await renameTagGroup(oldName, newName)
+      setTagList(prev => prev.map(t => t.group_name === oldName ? { ...t, group_name: newName } : t))
+      flash("分组已改名 ✨")
+    } catch (e) { flash("改名失败") }
   }
 
   const handleDeleteTag = async (name) => {
     try {
       await deleteCustomTag(name)
-      setCustomTags(prev => prev.filter(t => t !== name))
+      setTagList(prev => prev.filter(t => t.name !== name))
       // 同时从用过它的记录上摘掉，免得留下筛选里找不到的「幽灵标签」
       const affected = records.filter(r => r.tags.includes(name))
       await Promise.all(affected.map(r => updateRecord(r.id, { tags: r.tags.filter(t => t !== name) })))
@@ -868,8 +1098,13 @@ function MainApp() {
   const handleRenameTag = async (oldName, newName) => {
     if (allTags.includes(newName)) { flash("标签已存在"); return }
     try {
+      // 改名前记住现在的颜色，免得自动配色的标签改名后变色
+      const keepColor = getTagColor(oldName)
+      const old = tagList.find(t => t.name === oldName)
       await renameCustomTag(oldName, newName)
-      setCustomTags(prev => prev.map(t => t === oldName ? newName : t))
+      if (tagMetaReady && !old?.color) await updateTagMeta(newName, { color: keepColor })
+      setTagList(prev => prev.map(t => t.name === oldName
+        ? { ...t, name: newName, color: t.color || (tagMetaReady ? keepColor : null) } : t))
       // Update records that use this tag
       const affected = records.filter(r => r.tags.includes(oldName))
       for (const r of affected) {
@@ -1045,8 +1280,9 @@ function MainApp() {
               const restTags = sorted.slice(SHOW_COUNT)
               // Selected tags not in top should still show
               const extraSelected = selectedTags.filter(t => !topTags.includes(t))
-              const visibleTags = tagsExpanded ? sorted : [...topTags, ...extraSelected.filter(t => !topTags.includes(t))]
-              const hiddenCount = tagsExpanded ? 0 : restTags.filter(t => !selectedTags.includes(t)).length
+              // 展开时，标签都在下面的选择器里（能搜、按组显示），这一行就不再重复列出
+              const visibleTags = tagsExpanded ? [] : [...topTags, ...extraSelected]
+              const hiddenCount = restTags.filter(t => !selectedTags.includes(t)).length
 
               return <>
                 {visibleTags.map(tag => {
@@ -1057,14 +1293,20 @@ function MainApp() {
                     color:active?"white":getTagColor(tag)
                   }}>{tag}</button>
                 })}
-                {hiddenCount > 0 && <button onClick={()=>setTagsExpanded(true)} style={{
+                {!tagsExpanded && <button onClick={()=>setTagsExpanded(true)} style={{
                   padding:"4px 10px",borderRadius:8,fontSize:12,border:"1.5px dashed #DDD4CE",
-                  background:"none",cursor:"pointer",color:"#C9B8BF",fontWeight:500
-                }}>展开 +{hiddenCount}</button>}
-                {tagsExpanded && restTags.length > 0 && <button onClick={()=>setTagsExpanded(false)} style={{
-                  padding:"4px 10px",borderRadius:8,fontSize:12,border:"none",
-                  background:"#F5EDE8",cursor:"pointer",color:"#C9B8BF",fontWeight:500
-                }}>收起</button>}
+                  background:"none",cursor:"pointer",color:"#C9B8BF",fontWeight:500,
+                  display:"flex",alignItems:"center",gap:4
+                }}><I.Search/> {hiddenCount > 0 ? `全部标签 +${hiddenCount}` : "找标签"}</button>}
+                {tagsExpanded && <>
+                  {selectedTags.length > 0 && <span style={{fontSize:12,color:"#B39DAD",alignSelf:"center",padding:"0 2px"}}>
+                    已选 {selectedTags.length} 个
+                  </span>}
+                  <button onClick={()=>setTagsExpanded(false)} style={{
+                    padding:"4px 10px",borderRadius:8,fontSize:12,border:"none",
+                    background:"#F5EDE8",cursor:"pointer",color:"#B39DAD",fontWeight:500
+                  }}>收起</button>
+                </>}
               </>
             })()}
             <button onClick={()=>setShowTagManager(true)} style={{
@@ -1072,6 +1314,11 @@ function MainApp() {
               background:"none",cursor:"pointer",color:"#C9B8BF",display:"flex",alignItems:"center",gap:2
             }}><I.Plus/> 管理</button>
           </div>
+          {/* 展开后：能搜索、按分组显示的完整标签选择器 */}
+          {tagsExpanded && <div style={{marginTop:10,animation:"slideIn 0.2s ease"}}>
+            <TagPicker tagList={tagList} counts={tagCounts} autoFocus
+              isActive={t => selectedTags.includes(t)} onToggle={toggleTag}/>
+          </div>}
           {/* Notes */}
           {showNotes && <div style={{marginTop:10,animation:"slideIn 0.2s ease"}}>
             <input value={inputNotes} onChange={e=>setInputNotes(e.target.value)}
@@ -1128,18 +1375,8 @@ function MainApp() {
               fontSize:11,color:"#D4A5C9",background:"none",border:"none",cursor:"pointer",textDecoration:"underline"
             }}>清除筛选</button>}
           </div>
-          <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
-            {allTags.map(tag => <button key={tag} onClick={()=>setFilterTag(filterTag===tag?null:tag)} style={{
-              padding:"5px 12px",borderRadius:10,fontSize:12,fontWeight:500,border:"none",cursor:"pointer",
-              transition:"all 0.2s",background:filterTag===tag?getTagColor(tag):`${getTagColor(tag)}12`,
-              color:filterTag===tag?"white":getTagColor(tag),display:"flex",alignItems:"center",gap:4
-            }}>
-              {tag}
-              {tagCounts[tag] && <span style={{fontSize:10,opacity:0.7,
-                background:filterTag===tag?"rgba(255,255,255,0.25)":`${getTagColor(tag)}20`,
-                padding:"1px 5px",borderRadius:6}}>{tagCounts[tag]}</span>}
-            </button>)}
-          </div>
+          <TagPicker tagList={tagList} counts={tagCounts} showCounts
+            isActive={t => filterTag === t} onToggle={t => setFilterTag(filterTag === t ? null : t)}/>
         </div>
       </div>}
 
@@ -1189,8 +1426,9 @@ function MainApp() {
       </div>
 
       <Toast message={toast.msg} visible={toast.show}/>
-      {showTagManager && <TagManager tags={allTags} tagCounts={tagCounts}
+      {showTagManager && <TagManager tagList={tagList} tagCounts={tagCounts} metaReady={tagMetaReady}
         onAdd={handleAddTag} onDelete={handleDeleteTag} onRename={handleRenameTag}
+        onUpdateMeta={handleUpdateTagMeta} onRenameGroup={handleRenameGroup}
         onClose={()=>setShowTagManager(false)}/>}
       {showExport && <ExportModal records={records} filterTag={filterTag}
         calendarDate={calendarDate} onClose={()=>setShowExport(false)}/>}
