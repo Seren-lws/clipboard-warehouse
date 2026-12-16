@@ -105,6 +105,25 @@ function fmtTime(iso) {
 }
 function fmtFull(iso) { return `${fmt(iso)} ${fmtTime(iso)}` }
 
+// 月份：key 形如 "2026/11"，显示成「2026年11月」
+function monthKey(iso) {
+  const d = new Date(iso)
+  return `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,"0")}`
+}
+function monthLabel(key) {
+  const [y, m] = key.split("/")
+  return `${y}年${Number(m)}月`
+}
+
+// 「未分类」是一个特殊的筛选值：没打任何标签的记录
+const UNTAGGED = "__untagged__"
+function matchTagFilter(record, filterTag) {
+  if (!filterTag) return true
+  if (filterTag === UNTAGGED) return record.tags.length === 0
+  return record.tags.includes(filterTag)
+}
+const filterTagLabel = (filterTag) => filterTag === UNTAGGED ? "未分类" : filterTag
+
 /* ====== Icons ====== */
 const I = {
   Pin: ({f}) => <svg width="16" height="16" viewBox="0 0 24 24" fill={f?"currentColor":"none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 17v5"/><path d="M9 2h6l-1 7h4l-7 8-7-8h4z"/></svg>,
@@ -124,13 +143,15 @@ const I = {
   Heart: ({f}) => <svg width="15" height="15" viewBox="0 0 24 24" fill={f?"currentColor":"none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>,
   Ai: () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2l2.4 7.4H22l-6 4.6 2.3 7L12 16.4 5.7 21l2.3-7L2 9.4h7.6z"/></svg>,
   File: () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>,
+  Check: () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><polyline points="8 12 11 15 16 9"/></svg>,
+  Chart: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="6" y1="20" x2="6" y2="13"/><line x1="12" y1="20" x2="12" y2="5"/><line x1="18" y1="20" x2="18" y2="10"/></svg>,
   Clip: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>,
 }
 
 /* ====== Toast ====== */
-function Toast({ message, visible }) {
+function Toast({ message, visible, bottom = 40 }) {
   return <div style={{
-    position:"fixed",bottom:40,left:"50%",transform:`translateX(-50%) translateY(${visible?0:20}px)`,
+    position:"fixed",bottom,left:"50%",transform:`translateX(-50%) translateY(${visible?0:20}px)`,
     background:"#5D4E60",color:"#FFF8F0",padding:"10px 24px",borderRadius:20,fontSize:13,
     opacity:visible?1:0,transition:"all 0.3s",pointerEvents:"none",zIndex:999,fontWeight:500,
     boxShadow:"0 4px 20px rgba(93,78,96,0.25)"
@@ -411,7 +432,7 @@ function TagManager({ tagList, tagCounts, metaReady, onAdd, onDelete, onRename, 
 /* ====== Export Modal ====== */
 function ExportModal({ records, filterTag, calendarDate, onClose }) {
   const getFiltered = () => records.filter(r => {
-    if (filterTag && !r.tags.includes(filterTag)) return false
+    if (!matchTagFilter(r, filterTag)) return false
     if (calendarDate && fmt(r.created_at) !== calendarDate) return false
     return true
   })
@@ -435,7 +456,7 @@ function ExportModal({ records, filterTag, calendarDate, onClose }) {
     const mime = format === "txt" ? "text/plain" : "application/json"
     let label = "全部"
     if (scope === "filtered") {
-      if (filterTag) label = `标签_${filterTag}`
+      if (filterTag) label = `标签_${filterTagLabel(filterTag)}`
       else if (calendarDate) label = `日期_${calendarDate.replace(/\//g, "-")}`
     }
     const blob = new Blob([content], { type: `${mime};charset=utf-8` })
@@ -449,7 +470,7 @@ function ExportModal({ records, filterTag, calendarDate, onClose }) {
 
   const filtered = getFiltered()
   const hasFilter = filterTag || calendarDate
-  const filterLabel = filterTag ? `标签「${filterTag}」` : calendarDate || ""
+  const filterLabel = filterTag ? `标签「${filterTagLabel(filterTag)}」` : calendarDate || ""
 
   const btnStyle = (active) => ({
     flex:1,padding:"10px 0",borderRadius:12,border: active ? "1.5px solid #D4A5C9" : "1.5px solid #E8DFD8",
@@ -539,7 +560,7 @@ function CalendarView({ records, onSelectDate, selectedDate }) {
 }
 
 /* ====== Record Card ====== */
-function RecordCard({ record, onPin, onFavorite, onDelete, onCopy, onEdit, onPreview, sq }) {
+function RecordCard({ record, onPin, onFavorite, onDelete, onCopy, onEdit, onPreview, sq, selectMode, selected, onSelect }) {
   const [exp, setExp] = useState(false)
   const [confirmDel, setConfirmDel] = useState(false)
   const isLong = record.content.length > 150
@@ -548,19 +569,24 @@ function RecordCard({ record, onPin, onFavorite, onDelete, onCopy, onEdit, onPre
   const txt = isLong && !showFull ? record.content.slice(0,150)+"…" : record.content
 
   return (
-    <div style={{
-      background:record.pinned?"#FFFBF7":"#FFFFFF",borderRadius:16,padding:"16px 18px",
-      border:record.pinned?"1.5px solid #E8D5C4":"1px solid #F0EAE4",
+    <div onClick={selectMode ? ()=>onSelect(record.id) : undefined} style={{
+      background:selected?"#FDF6FB":record.pinned?"#FFFBF7":"#FFFFFF",borderRadius:16,padding:"16px 18px",
+      border:selected?"1.5px solid #D4A5C9":record.pinned?"1.5px solid #E8D5C4":"1px solid #F0EAE4",
       boxShadow:record.pinned?"0 4px 20px rgba(212,165,201,0.1)":"0 2px 8px rgba(180,160,170,0.06)",
-      transition:"all 0.25s",position:"relative"
+      transition:"all 0.25s",position:"relative",cursor:selectMode?"pointer":"auto",userSelect:selectMode?"none":"auto"
     }}>
       {record.pinned && <div style={{
         position:"absolute",top:-1,right:16,background:"#D4A5C9",color:"white",
         fontSize:9,padding:"2px 8px 4px",borderRadius:"0 0 6px 6px",fontWeight:600,letterSpacing:1
       }}>置顶</div>}
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
-        <span style={{fontSize:11,color:"#B5A1A8",fontWeight:500}}>{fmtFull(record.created_at)}</span>
-        <div style={{display:"flex",gap:2}}>
+        <span style={{fontSize:11,color:"#B5A1A8",fontWeight:500,display:"flex",alignItems:"center",gap:8}}>
+          {selectMode && <span style={{width:18,height:18,borderRadius:9,flexShrink:0,display:"flex",
+            alignItems:"center",justifyContent:"center",fontSize:11,color:"white",
+            background:selected?"#D4A5C9":"white",border:selected?"1.5px solid #D4A5C9":"1.5px solid #DDD0D6"}}>{selected?"✓":""}</span>}
+          {fmtFull(record.created_at)}
+        </span>
+        {!selectMode && <div style={{display:"flex",gap:2}}>
           {[
             { icon: <I.Copy/>, fn: ()=>onCopy(record.content), c: "#C9B8BF", t: "复制" },
             { icon: <I.Heart f={record.favorited}/>, fn: ()=>onFavorite(record.id, !record.favorited), c: record.favorited?"#E88CA5":"#C9B8BF", t: record.favorited?"取消收藏":"收藏" },
@@ -585,18 +611,18 @@ function RecordCard({ record, onPin, onFavorite, onDelete, onCopy, onEdit, onPre
               background:"none",border:"none",cursor:"pointer",color:"#C27070",padding:4,borderRadius:6,display:"flex"
             }}><I.Del/></button>
           )}
-        </div>
+        </div>}
       </div>
       <div style={{fontSize:14,lineHeight:1.75,color:"#4A3F4A",whiteSpace:"pre-wrap",wordBreak:"break-word",
         marginBottom: (record.tags.length>0||(record.images||[]).length>0)?10:0}}>
         {renderFormatted(txt, sq)}
-        {isLong && !sq && <button onClick={()=>setExp(!exp)} style={{
+        {isLong && !sq && <button onClick={e=>{e.stopPropagation();setExp(!exp)}} style={{
           background:"none",border:"none",color:"#D4A5C9",cursor:"pointer",fontSize:12,padding:"0 4px",fontWeight:500
         }}>{exp?"收起":"展开"}</button>}
       </div>
       {record.images && record.images.length > 0 && (
         <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:10}}>
-          {record.images.map((img,i) => <img key={i} src={img} onClick={()=>onPreview(img)} style={{
+          {record.images.map((img,i) => <img key={i} src={img} onClick={selectMode ? undefined : ()=>onPreview(img)} style={{
             width:80,height:80,objectFit:"cover",borderRadius:10,border:"1px solid #F0E6DF",cursor:"pointer"
           }}/>)}
         </div>
@@ -606,7 +632,7 @@ function RecordCard({ record, onPin, onFavorite, onDelete, onCopy, onEdit, onPre
           {record.files.map((f,i) => <a key={i} href={f.url} target="_blank" rel="noopener noreferrer"
             style={{display:"flex",alignItems:"center",gap:8,padding:"7px 12px",
               background:"#F5EDE8",borderRadius:8,fontSize:12,color:"#5D4E60",
-              textDecoration:"none",transition:"background 0.15s"}}
+              textDecoration:"none",transition:"background 0.15s",pointerEvents:selectMode?"none":"auto"}}
             onMouseEnter={e=>e.currentTarget.style.background="#EDE4DD"}
             onMouseLeave={e=>e.currentTarget.style.background="#F5EDE8"}>
             <I.File/>
@@ -799,6 +825,208 @@ function AiChat({ records, allTags, onClose }) {
   )
 }
 
+/* ====== 批量打标签：底部弹出的面板 ====== */
+function BatchTagSheet({ tagList, tagCounts, count, saving, onApply, onClose }) {
+  const [picked, setPicked] = useState([])
+  const toggle = (t) => setPicked(p => p.includes(t) ? p.filter(x => x !== t) : [...p, t])
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(93,78,96,0.35)",zIndex:100,
+      display:"flex",alignItems:"flex-end",justifyContent:"center",backdropFilter:"blur(4px)"}} onClick={onClose}>
+      <div onClick={e=>e.stopPropagation()} style={{background:"#FFFBF7",borderRadius:"20px 20px 0 0",
+        width:"100%",maxWidth:520,padding:"18px 20px 22px",boxShadow:"0 -10px 40px rgba(93,78,96,0.15)",
+        maxHeight:"85vh",display:"flex",flexDirection:"column"}}>
+        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}>
+          <h3 style={{margin:0,fontSize:16,color:"#5D4E60",fontWeight:600}}>给 {count} 条记录打标签</h3>
+          <button onClick={onClose} style={{background:"none",border:"none",cursor:"pointer",color:"#B39DAD"}}><I.Close/></button>
+        </div>
+        <div style={{fontSize:11,color:"#C9B8BF",marginBottom:12}}>选中的标签会加到每一条上，原来的标签保留不动</div>
+        <div style={{flex:1,minHeight:0,overflowY:"auto"}}>
+          <TagPicker tagList={tagList} counts={tagCounts} isActive={t => picked.includes(t)} onToggle={toggle}/>
+        </div>
+        <button onClick={()=>onApply(picked)} disabled={!picked.length || saving} style={{
+          marginTop:14,width:"100%",padding:"12px",borderRadius:12,border:"none",fontSize:14,fontWeight:600,
+          color:"white",cursor:picked.length&&!saving?"pointer":"default",
+          background:picked.length&&!saving?"linear-gradient(135deg, #D4A5C9 0%, #C9A5D4 100%)":"#E8DFD8"
+        }}>{saving ? "保存中…" : picked.length ? `加上 ${picked.join("、")}` : "先选标签"}</button>
+      </div>
+    </div>
+  )
+}
+
+/* ====== 回顾页 ====== */
+function dayKeyToDate(k) { const [y, m, d] = k.split("/").map(Number); return new Date(y, m - 1, d) }
+
+function ReviewView({ records, tagList, tagCounts, untaggedCount, onJumpMonth, onJumpTag, onOrganize }) {
+  const [hoverMonth, setHoverMonth] = useState(null)
+  const [showAllTags, setShowAllTags] = useState(false)
+
+  if (records.length === 0) {
+    return <div style={{textAlign:"center",padding:"48px 20px",color:"#C9B8BF",fontSize:13}}>还没有记录，写点什么吧 ✿</div>
+  }
+
+  // ---- 总览数字 ----
+  const days = [...new Set(records.map(r => fmt(r.created_at)))].sort()
+  let longest = 1, run = 1
+  for (let i = 1; i < days.length; i++) {
+    const gap = Math.round((dayKeyToDate(days[i]) - dayKeyToDate(days[i - 1])) / 864e5)
+    run = gap === 1 ? run + 1 : 1
+    if (run > longest) longest = run
+  }
+  const firstDay = days[0]
+  const sinceDays = Math.round((dayKeyToDate(fmt(new Date().toISOString())) - dayKeyToDate(firstDay)) / 864e5) + 1
+
+  // ---- 每月条数（从第一条记录的月份到本月，最多显示最近 12 个月）----
+  const monthCount = {}
+  records.forEach(r => { const k = monthKey(r.created_at); monthCount[k] = (monthCount[k] || 0) + 1 })
+  const months = []
+  const now = new Date()
+  const [fy, fm] = firstDay.split("/").map(Number)
+  for (let d = new Date(fy, fm - 1, 1); d <= now; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+    const k = `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, "0")}`
+    months.push({ key: k, count: monthCount[k] || 0 })
+  }
+  const shownMonths = months.slice(-12)
+  const maxMonth = Math.max(...shownMonths.map(m => m.count), 1)
+  const peak = shownMonths.reduce((a, b) => b.count > a.count ? b : a, shownMonths[0])
+  const thisMonth = shownMonths[shownMonths.length - 1]
+  const lastMonth = shownMonths[shownMonths.length - 2]
+  const focusMonth = shownMonths.find(m => m.key === hoverMonth) || thisMonth
+
+  // 某个月里最常用的标签
+  const topTagsIn = (k, n) => {
+    const c = {}
+    records.filter(r => monthKey(r.created_at) === k).forEach(r => r.tags.forEach(t => { c[t] = (c[t] || 0) + 1 }))
+    return Object.keys(c).sort((a, b) => c[b] - c[a]).slice(0, n)
+  }
+  const focusTop = topTagsIn(focusMonth.key, 3)
+
+  // ---- 标签排行 ----
+  const ranked = Object.keys(tagCounts).filter(t => tagCounts[t] > 0).sort((a, b) => tagCounts[b] - tagCounts[a])
+  const shownTags = showAllTags ? ranked : ranked.slice(0, 8)
+  const maxTag = Math.max(...ranked.map(t => tagCounts[t]), 1)
+
+  // ---- 分组占比（一条记录只要带了这个组里的任一标签就算一次）----
+  const groupOf = {}
+  tagList.forEach(t => { if (t.group_name) groupOf[t.name] = t.group_name })
+  const groupCount = {}
+  records.forEach(r => {
+    const gs = new Set(r.tags.map(t => groupOf[t]).filter(Boolean))
+    gs.forEach(g => { groupCount[g] = (groupCount[g] || 0) + 1 })
+  })
+  const groupsRanked = Object.keys(groupCount).sort((a, b) => groupCount[b] - groupCount[a])
+  const maxGroup = Math.max(...groupsRanked.map(g => groupCount[g]), 1)
+
+  const card = {background:"#FFFFFF",borderRadius:16,padding:16,border:"1px solid #F0EAE4"}
+  const cardTitle = {fontSize:13,fontWeight:700,color:"#5D4E60",marginBottom:12}
+  const muted = {fontSize:11,color:"#B39DAD"}
+  const tile = (value, unit, label) => (
+    <div style={{...card,flex:1,padding:"14px 10px",textAlign:"center"}}>
+      <div style={{fontSize:22,fontWeight:700,color:"#5D4E60",lineHeight:1.2}}>
+        {value}<span style={{fontSize:12,fontWeight:500,color:"#B39DAD",marginLeft:2}}>{unit}</span>
+      </div>
+      <div style={{...muted,marginTop:4}}>{label}</div>
+    </div>
+  )
+  const barRow = (key, label, value, max, dot, onClick) => (
+    <button key={key} onClick={onClick} title={`${label}：${value}条`} style={{display:"flex",alignItems:"center",gap:10,
+      width:"100%",background:"none",border:"none",padding:"5px 0",cursor:"pointer",fontFamily:"inherit"}}>
+      <span style={{width:92,flexShrink:0,display:"flex",alignItems:"center",gap:6,fontSize:12,color:"#5D4E60",
+        textAlign:"left",overflow:"hidden"}}>
+        {dot && <span style={{width:8,height:8,borderRadius:4,background:dot,flexShrink:0}}/>}
+        <span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{label}</span>
+      </span>
+      <span style={{flex:1,height:10,background:"#F7F1EC",borderRadius:4,overflow:"hidden"}}>
+        <span style={{display:"block",height:"100%",width:`${Math.max(value / max * 100, 2)}%`,
+          background:dot || "#C9B3C9",borderRadius:"0 4px 4px 0"}}/>
+      </span>
+      <span style={{width:34,flexShrink:0,textAlign:"right",fontSize:12,color:"#8A7A80",fontVariantNumeric:"tabular-nums"}}>{value}</span>
+    </button>
+  )
+
+  return (
+    <div style={{display:"flex",flexDirection:"column",gap:12}}>
+      {/* 总览 */}
+      <div style={{display:"flex",gap:8}}>
+        {tile(records.length, "条", "一共记了")}
+        {tile(days.length, "天", "有记录的日子")}
+        {tile(longest, "天", "最长连续")}
+      </div>
+      <div style={{...muted,textAlign:"center",marginTop:-2}}>从 {firstDay} 开始，已经陪你 {sinceDays} 天了 ✿</div>
+
+      {/* 每月条数 */}
+      <div style={card}>
+        <div style={{...cardTitle,marginBottom:4}}>每个月写了多少</div>
+        <div style={{...muted,marginBottom:12,minHeight:32,lineHeight:1.5}}>
+          <span style={{color:"#5D4E60",fontWeight:600}}>{monthLabel(focusMonth.key)} · {focusMonth.count}条</span>
+          {focusMonth === thisMonth && lastMonth && <span>（上个月 {lastMonth.count} 条）</span>}
+          <br/>
+          {focusTop.length ? <>最常写：{focusTop.map((t, i) => <span key={t}>
+            {i > 0 && "、"}<span style={{display:"inline-block",width:6,height:6,borderRadius:3,
+              background:getTagColor(t),marginRight:3,verticalAlign:"middle"}}/>{t}</span>)}</> : "这个月还没打过标签"}
+        </div>
+        <div style={{display:"flex",alignItems:"flex-end",gap:2,height:120,borderBottom:"1px solid #EFE6DF"}}
+          onMouseLeave={()=>setHoverMonth(null)}>
+          {shownMonths.map(m => {
+            const active = m.key === focusMonth.key
+            return <button key={m.key} title={`${monthLabel(m.key)}：${m.count}条`}
+              onMouseEnter={()=>setHoverMonth(m.key)} onFocus={()=>setHoverMonth(m.key)}
+              onClick={()=> m.count && onJumpMonth(m.key)}
+              style={{flex:1,height:"100%",display:"flex",flexDirection:"column",justifyContent:"flex-end",
+                alignItems:"center",background:"none",border:"none",padding:0,cursor:m.count?"pointer":"default"}}>
+              {(m === peak || m === thisMonth) && m.count > 0 && <span style={{fontSize:10,color:"#8A7A80",
+                marginBottom:3,fontVariantNumeric:"tabular-nums"}}>{m.count}</span>}
+              <span style={{width:"62%",maxWidth:22,height:`${m.count / maxMonth * 92}%`,minHeight:m.count?3:0,
+                background:active?"#B98AB0":"#DDBFD6",borderRadius:"4px 4px 0 0",transition:"background 0.15s"}}/>
+            </button>
+          })}
+        </div>
+        <div style={{display:"flex",gap:2,marginTop:6}}>
+          {shownMonths.map((m, i) => <span key={m.key} style={{flex:1,textAlign:"center",fontSize:10,
+            color:m.key===focusMonth.key?"#5D4E60":"#C9B8BF",fontWeight:m.key===focusMonth.key?600:400}}>
+            {(i === 0 || m.key.endsWith("/01")) ? `${m.key.slice(2,4)}/${Number(m.key.slice(5))}` : Number(m.key.slice(5))}
+          </span>)}
+        </div>
+        <div style={{...muted,marginTop:10}}>点柱子可以跳到那个月的记录</div>
+      </div>
+
+      {/* 未分类 */}
+      <div style={{...card,display:"flex",alignItems:"center",gap:12}}>
+        <div style={{flex:1}}>
+          <div style={{fontSize:13,fontWeight:700,color:"#5D4E60"}}>
+            {untaggedCount ? `还有 ${untaggedCount} 条没打标签` : "所有记录都有标签了 ✿"}
+          </div>
+          <div style={{...muted,marginTop:3}}>
+            {untaggedCount ? `占全部的 ${Math.round(untaggedCount / records.length * 100)}%，可以一次勾选好几条批量打标签` : "整整齐齐的，真好"}
+          </div>
+        </div>
+        {untaggedCount > 0 && <button onClick={onOrganize} style={{flexShrink:0,background:"linear-gradient(135deg, #D4A5C9, #C9A5D4)",
+          color:"white",border:"none",borderRadius:10,padding:"8px 14px",fontSize:12,fontWeight:600,cursor:"pointer"}}>去整理 →</button>}
+      </div>
+
+      {/* 分组占比 */}
+      {groupsRanked.length > 0 && <div style={card}>
+        <div style={cardTitle}>按分组看</div>
+        {groupsRanked.map(g => barRow(g, g, groupCount[g], maxGroup, null, () => {
+          const first = tagList.filter(t => t.group_name === g).sort((a, b) => (tagCounts[b.name]||0) - (tagCounts[a.name]||0))[0]
+          if (first) onJumpTag(first.name)
+        }))}
+        <div style={{...muted,marginTop:8}}>一条记录带了组里任意一个标签，就算这个组一次</div>
+      </div>}
+
+      {/* 标签排行 */}
+      {ranked.length > 0 && <div style={card}>
+        <div style={cardTitle}>最常用的标签</div>
+        {shownTags.map(t => barRow(t, t, tagCounts[t], maxTag, getTagColor(t), () => onJumpTag(t)))}
+        {ranked.length > 8 && <button onClick={()=>setShowAllTags(!showAllTags)} style={{marginTop:6,fontSize:12,
+          color:"#D4A5C9",background:"none",border:"none",cursor:"pointer",fontWeight:500,padding:0}}>
+          {showAllTags ? "收起" : `看全部 ${ranked.length} 个标签`}
+        </button>}
+        <div style={{...muted,marginTop:8}}>点标签可以看它下面的所有记录</div>
+      </div>}
+    </div>
+  )
+}
+
 /* ====== Login Screen ====== */
 function LoginScreen({ onLogin }) {
   const [email, setEmail] = useState("")
@@ -877,6 +1105,16 @@ function MainApp() {
   const [previewImg, setPreviewImg] = useState(null)
   const [showFavorites, setShowFavorites] = useState(false)
   const [showAi, setShowAi] = useState(false)
+  // 列表按月分段：折叠起来的月份（存在本机，下次打开还记得）。null = 还没动过，用默认（只展开最近两个月）
+  const [collapsedMonths, setCollapsedMonths] = useState(() => {
+    try { const s = localStorage.getItem("cw-collapsed-months"); return s ? new Set(JSON.parse(s)) : null }
+    catch { return null }
+  })
+  // 多选 + 批量打标签
+  const [selectMode, setSelectMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState(new Set())
+  const [showBatchTag, setShowBatchTag] = useState(false)
+  const [batchSaving, setBatchSaving] = useState(false)
   const [tagsExpanded, setTagsExpanded] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const [showSearch, setShowSearch] = useState(false)
@@ -1123,7 +1361,7 @@ function MainApp() {
   const displayRecords = records
     .filter(r => {
       if (showFavorites && !r.favorited) return false
-      if (filterTag && !r.tags.includes(filterTag)) return false
+      if (!matchTagFilter(r, filterTag)) return false
       if (calendarDate && fmt(r.created_at) !== calendarDate) return false
       if (searchQuery.trim()) {
         const q = searchQuery.trim().toLowerCase()
@@ -1139,6 +1377,92 @@ function MainApp() {
 
   const tagCounts = {}
   records.forEach(r => r.tags.forEach(t => { tagCounts[t] = (tagCounts[t]||0)+1 }))
+  const untaggedCount = records.filter(r => r.tags.length === 0).length
+
+  // ---- 按月分段 ----
+  const filtersActive = !!(filterTag || calendarDate || searchQuery.trim() || showFavorites)
+  const allMonthKeys = [...new Set(records.map(r => monthKey(r.created_at)))].sort().reverse()
+  const pinnedRecs = displayRecords.filter(r => r.pinned)
+  const monthSections = []
+  displayRecords.filter(r => !r.pinned).forEach(r => {
+    const k = monthKey(r.created_at)
+    const last = monthSections[monthSections.length - 1]
+    if (last && last.key === k) last.records.push(r)
+    else monthSections.push({ key: k, records: [r] })
+  })
+  // 有筛选/搜索时全部展开，免得结果被折叠藏起来
+  const isMonthCollapsed = (k) => !filtersActive &&
+    (collapsedMonths ? collapsedMonths.has(k) : allMonthKeys.indexOf(k) >= 2)
+  const saveCollapsed = (set) => {
+    setCollapsedMonths(set)
+    try { localStorage.setItem("cw-collapsed-months", JSON.stringify([...set])) } catch {}
+  }
+  const toggleMonth = (k) => {
+    const next = new Set(collapsedMonths ?? allMonthKeys.slice(2))
+    next.has(k) ? next.delete(k) : next.add(k)
+    saveCollapsed(next)
+  }
+  const monthTopTags = (recs, n) => {
+    const c = {}
+    recs.forEach(r => r.tags.forEach(t => { c[t] = (c[t] || 0) + 1 }))
+    return Object.keys(c).sort((a, b) => c[b] - c[a]).slice(0, n)
+  }
+
+  // ---- 从回顾页跳回列表 ----
+  const resetToList = () => {
+    setView("list"); setCalendarDate(null); setShowFavorites(false); setShowTagPanel(false)
+    setFilterTag(null); setSearchQuery(""); setShowSearch(false)
+  }
+  const jumpToMonth = (k) => {
+    resetToList()
+    const next = new Set(collapsedMonths ?? allMonthKeys.slice(2)); next.delete(k); saveCollapsed(next)
+    setTimeout(() => document.getElementById(`month-${k.replace("/", "-")}`)
+      ?.scrollIntoView({ block: "start" }), 80)
+  }
+  // 跳到记录列表那里（筛选面板在上面，记录在下面，直接滚到记录）
+  const scrollToRecords = () => setTimeout(() => document.getElementById("records-top")
+    ?.scrollIntoView({ block: "start" }), 80)
+  const jumpToTag = (tag) => {
+    resetToList(); setShowTagPanel(true); setFilterTag(tag)
+    scrollToRecords()
+  }
+  const startOrganize = () => {
+    resetToList(); setShowTagPanel(true); setFilterTag(UNTAGGED)
+    setSelectMode(true); setSelectedIds(new Set())
+    scrollToRecords()
+  }
+
+  // ---- 多选 + 批量打标签 ----
+  const toggleSelect = (id) => setSelectedIds(prev => {
+    const next = new Set(prev); next.has(id) ? next.delete(id) : next.add(id); return next
+  })
+  const exitSelectMode = () => { setSelectMode(false); setSelectedIds(new Set()); setShowBatchTag(false) }
+  const allShownSelected = displayRecords.length > 0 && displayRecords.every(r => selectedIds.has(r.id))
+  const toggleSelectAllShown = () => setSelectedIds(allShownSelected ? new Set() : new Set(displayRecords.map(r => r.id)))
+
+  const handleBatchAddTags = async (tagsToAdd) => {
+    if (tagsToAdd.length === 0 || selectedIds.size === 0 || batchSaving) return
+    setBatchSaving(true)
+    const targets = records.filter(r => selectedIds.has(r.id))
+      .map(r => ({ r, tags: [...r.tags, ...tagsToAdd.filter(t => !r.tags.includes(t))] }))
+      .filter(x => x.tags.length !== x.r.tags.length)
+    const done = new Map()
+    try {
+      // 每次 10 条，免得一下子发太多请求
+      for (let i = 0; i < targets.length; i += 10) {
+        const chunk = targets.slice(i, i + 10)
+        await Promise.all(chunk.map(async ({ r, tags }) => {
+          await updateRecord(r.id, { tags }); done.set(r.id, tags)
+        }))
+      }
+      flash(`已给 ${selectedIds.size} 条记录打上标签 ✨`)
+      exitSelectMode()
+    } catch (e) {
+      flash(done.size ? `部分失败：成功 ${done.size} 条，请重试剩下的` : "打标签失败，请重试")
+    }
+    if (done.size) setRecords(prev => prev.map(r => done.has(r.id) ? { ...r, tags: done.get(r.id) } : r))
+    setBatchSaving(false)
+  }
 
 
   return (
@@ -1201,16 +1525,21 @@ function MainApp() {
             background:view==="calendar"?"#5D4E60":"transparent",color:view==="calendar"?"white":"#B39DAD",
             cursor:"pointer",fontWeight:500,display:"flex",alignItems:"center",gap:4,transition:"all 0.2s"
           }}><I.Cal/> 日历</button>
-          <button onClick={()=>{setShowTagPanel(true);setView("list");setCalendarDate(null);setShowFavorites(false)}} style={{
+          <button onClick={()=>{setShowTagPanel(true);setView("list");setCalendarDate(null);setShowFavorites(false);if(filterTag===UNTAGGED)setFilterTag(null)}} style={{
             padding:"6px 12px",borderRadius:10,border:"none",fontSize:12,
             background:showTagPanel?"#5D4E60":"transparent",color:showTagPanel?"white":"#B39DAD",
             cursor:"pointer",fontWeight:500,display:"flex",alignItems:"center",gap:4,transition:"all 0.2s"
           }}><I.Tag/> 标签</button>
+          <button onClick={()=>{setView("review");setShowFavorites(false);setShowTagPanel(false);setFilterTag(null);setCalendarDate(null);exitSelectMode();window.scrollTo({top:0})}} style={{
+            padding:"6px 12px",borderRadius:10,border:"none",fontSize:12,
+            background:view==="review"?"#5D4E60":"transparent",color:view==="review"?"white":"#B39DAD",
+            cursor:"pointer",fontWeight:500,display:"flex",alignItems:"center",gap:4,transition:"all 0.2s"
+          }}><I.Chart/> 回顾</button>
         </div>
       </div>
 
       {/* Input */}
-      <div style={{padding:"12px 20px 0"}}>
+      {view!=="review" && <div style={{padding:"12px 20px 0"}}>
         <div style={{background:"#FFFFFF",borderRadius:18,padding:16,
           border:editing?"1.5px solid #D4A5C9":"1px solid #F0EAE4",
           boxShadow:"0 4px 20px rgba(180,160,170,0.08)",transition:"border-color 0.3s"}}>
@@ -1364,7 +1693,7 @@ function MainApp() {
             }}>{saving ? "保存中…" : editing ? "更新" : "保存"}</button>
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* Tag Panel */}
       {showTagPanel && <div style={{padding:"12px 20px 0",animation:"slideIn 0.25s ease"}}>
@@ -1375,6 +1704,15 @@ function MainApp() {
               fontSize:11,color:"#D4A5C9",background:"none",border:"none",cursor:"pointer",textDecoration:"underline"
             }}>清除筛选</button>}
           </div>
+          {untaggedCount > 0 && <button onClick={()=>setFilterTag(filterTag===UNTAGGED?null:UNTAGGED)} style={{
+            padding:"4px 12px",borderRadius:8,fontSize:12,fontWeight:500,cursor:"pointer",marginBottom:10,
+            border:filterTag===UNTAGGED?"1.5px solid #8A7A80":"1.5px dashed #D8CCD1",
+            background:filterTag===UNTAGGED?"#8A7A80":"transparent",color:filterTag===UNTAGGED?"white":"#8A7A80",
+            display:"flex",alignItems:"center",gap:4
+          }}>未分类<span style={{fontSize:10,opacity:0.8}}>{untaggedCount}</span></button>}
+          {filterTag===UNTAGGED && !selectMode && <div style={{fontSize:11,color:"#A89585",marginBottom:10}}>
+            点下面的「多选」，勾几条一起打标签会快很多
+          </div>}
           <TagPicker tagList={tagList} counts={tagCounts} showCounts
             isActive={t => filterTag === t} onToggle={t => setFilterTag(filterTag === t ? null : t)}/>
         </div>
@@ -1395,37 +1733,118 @@ function MainApp() {
         </div>}
       </div>}
 
+      {/* Review */}
+      {view==="review" && <div style={{padding:"12px 20px 24px",animation:"slideIn 0.25s ease"}}>
+        {loading ? <div style={{textAlign:"center",padding:"48px 20px",color:"#D4A5C9",fontSize:13}}>加载中…</div>
+          : <ReviewView records={records} tagList={tagList} tagCounts={tagCounts} untaggedCount={untaggedCount}
+              onJumpMonth={jumpToMonth} onJumpTag={jumpToTag} onOrganize={startOrganize}/>}
+      </div>}
+
       {/* Records */}
-      <div style={{padding:"12px 20px 24px"}}>
-        {(filterTag||calendarDate||searchQuery.trim()||showFavorites) && <div style={{
-          fontSize:12,color:"#B39DAD",marginBottom:10,fontWeight:500
-        }}>共 {displayRecords.length} 条记录</div>}
-        <div style={{display:"flex",flexDirection:"column",gap:10}}>
-          {loading ? (
-            <div style={{textAlign:"center",padding:"48px 20px",color:"#D4A5C9",fontSize:13}}>
-              加载中…
+      {view!=="review" && <div id="records-top" style={{padding:"12px 20px 24px",scrollMarginTop:110}}>
+        {/* 工具条：条数 + 多选 */}
+        {!loading && displayRecords.length > 0 && <div style={{display:"flex",justifyContent:"space-between",
+          alignItems:"center",marginBottom:10,minHeight:24}}>
+          {selectMode ? <>
+            <span style={{fontSize:12,color:"#5D4E60",fontWeight:600}}>已选 {selectedIds.size} 条</span>
+            <span style={{display:"flex",gap:12}}>
+              <button onClick={toggleSelectAllShown} style={{fontSize:12,color:"#D4A5C9",background:"none",
+                border:"none",cursor:"pointer",fontWeight:500}}>{allShownSelected ? "全不选" : `全选这 ${displayRecords.length} 条`}</button>
+              <button onClick={exitSelectMode} style={{fontSize:12,color:"#B39DAD",background:"none",
+                border:"none",cursor:"pointer",fontWeight:500}}>完成</button>
+            </span>
+          </> : <>
+            <span style={{fontSize:12,color:"#B39DAD",fontWeight:500}}>
+              {filtersActive ? `共 ${displayRecords.length} 条记录` : ""}
+            </span>
+            <button onClick={()=>{setSelectMode(true);setSelectedIds(new Set())}} style={{fontSize:12,color:"#B39DAD",
+              background:"none",border:"none",cursor:"pointer",fontWeight:500,display:"flex",alignItems:"center",gap:4}}>
+              <I.Check/> 多选
+            </button>
+          </>}
+        </div>}
+        {loading ? (
+          <div style={{textAlign:"center",padding:"48px 20px",color:"#D4A5C9",fontSize:13}}>
+            加载中…
+          </div>
+        ) : displayRecords.length===0 ? (
+          <div style={{textAlign:"center",padding:"48px 20px",color:"#C9B8BF",fontSize:13}}>
+            {records.length===0 ? "还没有记录，写点什么吧 ✿"
+              : filterTag===UNTAGGED ? "所有记录都有标签了 ✿" : "没有找到匹配的记录"}
+          </div>
+        ) : <div style={{display:"flex",flexDirection:"column",gap:18}}>
+          {/* 置顶的单独放最上面 */}
+          {pinnedRecs.length > 0 && <div style={{display:"flex",flexDirection:"column",gap:10}}>
+            {pinnedRecs.map((r,i) => (
+              <div key={r.id} style={{animation:`slideIn 0.25s ease ${Math.min(i,10)*0.03}s both`}}>
+                <RecordCard record={r} onPin={handlePin} onFavorite={handleFavorite} onDelete={handleDelete}
+                  onCopy={handleCopy} onEdit={handleEdit} onPreview={setPreviewImg} sq={searchQuery.trim()}
+                  selectMode={selectMode} selected={selectedIds.has(r.id)} onSelect={toggleSelect}/>
+              </div>
+            ))}
+          </div>}
+          {/* 其余按月分段 */}
+          {monthSections.map(sec => {
+            const collapsed = isMonthCollapsed(sec.key)
+            const top = monthTopTags(sec.records, 3)
+            return <div key={sec.key} id={`month-${sec.key.replace("/", "-")}`} style={{scrollMarginTop:140}}>
+              <button onClick={()=>toggleMonth(sec.key)} disabled={filtersActive} style={{
+                width:"100%",display:"flex",alignItems:"center",gap:8,background:"none",border:"none",
+                padding:"2px 2px 8px",cursor:filtersActive?"default":"pointer",fontFamily:"inherit",
+                borderBottom:"1px solid #EFE6DF",marginBottom:collapsed?0:10
+              }}>
+                {!filtersActive && <span style={{color:"#C9B8BF",display:"flex",transition:"transform 0.2s",
+                  transform:collapsed?"rotate(0deg)":"rotate(90deg)"}}><I.Right/></span>}
+                <span style={{fontSize:14,fontWeight:700,color:"#5D4E60"}}>{monthLabel(sec.key)}</span>
+                <span style={{fontSize:12,color:"#B39DAD",fontWeight:500}}>{sec.records.length}条</span>
+                <span style={{flex:1}}/>
+                {top.map(t => <span key={t} style={{display:"flex",alignItems:"center",gap:3,fontSize:11,
+                  color:"#A8979E",whiteSpace:"nowrap"}}>
+                  <span style={{width:6,height:6,borderRadius:3,background:getTagColor(t)}}/>{t}
+                </span>)}
+              </button>
+              {!collapsed && <div style={{display:"flex",flexDirection:"column",gap:10}}>
+                {sec.records.map((r,i) => (
+                  <div key={r.id} style={{animation:`slideIn 0.25s ease ${Math.min(i,10)*0.03}s both`}}>
+                    <RecordCard record={r} onPin={handlePin} onFavorite={handleFavorite} onDelete={handleDelete}
+                      onCopy={handleCopy} onEdit={handleEdit} onPreview={setPreviewImg} sq={searchQuery.trim()}
+                      selectMode={selectMode} selected={selectedIds.has(r.id)} onSelect={toggleSelect}/>
+                  </div>
+                ))}
+              </div>}
             </div>
-          ) : displayRecords.length===0 ? (
-            <div style={{textAlign:"center",padding:"48px 20px",color:"#C9B8BF",fontSize:13}}>
-              {records.length===0 ? "还没有记录，写点什么吧 ✿" : "没有找到匹配的记录"}
-            </div>
-          ) : displayRecords.map((r,i) => (
-            <div key={r.id} style={{animation:`slideIn 0.25s ease ${Math.min(i,10)*0.03}s both`}}>
-              <RecordCard record={r} onPin={handlePin} onFavorite={handleFavorite} onDelete={handleDelete}
-                onCopy={handleCopy} onEdit={handleEdit} onPreview={setPreviewImg} sq={searchQuery.trim()}/>
-            </div>
-          ))}
+          })}
+        </div>}
+      </div>}
+
+      {/* 多选时的底部操作条 */}
+      {selectMode && view!=="review" && <div style={{position:"fixed",left:0,right:0,bottom:16,zIndex:60,
+        display:"flex",justifyContent:"center",padding:"0 16px",pointerEvents:"none"}}>
+        <div style={{pointerEvents:"auto",width:"100%",maxWidth:480,background:"#5D4E60",borderRadius:16,
+          padding:"10px 12px 10px 18px",display:"flex",alignItems:"center",gap:10,
+          boxShadow:"0 8px 30px rgba(93,78,96,0.3)"}}>
+          <span style={{flex:1,fontSize:13,color:"#FFF8F0",fontWeight:500}}>
+            {selectedIds.size ? `已选 ${selectedIds.size} 条` : "点卡片来选择"}
+          </span>
+          <button onClick={exitSelectMode} style={{background:"none",border:"none",color:"#D9CCD3",
+            fontSize:13,cursor:"pointer",padding:"6px 8px"}}>取消</button>
+          <button onClick={()=>selectedIds.size && setShowBatchTag(true)} style={{
+            background:selectedIds.size?"linear-gradient(135deg, #D4A5C9, #C9A5D4)":"#7A6A7D",
+            color:"white",border:"none",borderRadius:10,padding:"8px 16px",fontSize:13,fontWeight:600,
+            cursor:selectedIds.size?"pointer":"default"}}>打标签</button>
         </div>
-      </div>
+      </div>}
+      {showBatchTag && <BatchTagSheet tagList={tagList} tagCounts={tagCounts} count={selectedIds.size}
+        saving={batchSaving} onApply={handleBatchAddTags} onClose={()=>setShowBatchTag(false)}/>}
 
       <div className="app-bottom" style={{
-        padding:"12px 20px 20px",textAlign:"center",fontSize:11,color:"#C9B8BF",fontWeight:500
+        padding:selectMode?"12px 20px 90px":"12px 20px 20px",textAlign:"center",fontSize:11,color:"#C9B8BF",fontWeight:500
       }}>共 {records.length} 条记录 · {allTags.length} 个标签 · {records.filter(r=>r.pinned).length} 置顶 · {records.filter(r=>r.favorited).length} 收藏
         <br/><button onClick={()=>signOut()} style={{fontSize:11,color:"#C9B8BF",background:"none",
           border:"none",cursor:"pointer",marginTop:4,textDecoration:"underline"}}>退出登录</button>
       </div>
 
-      <Toast message={toast.msg} visible={toast.show}/>
+      <Toast message={toast.msg} visible={toast.show} bottom={selectMode ? 90 : 40}/>
       {showTagManager && <TagManager tagList={tagList} tagCounts={tagCounts} metaReady={tagMetaReady}
         onAdd={handleAddTag} onDelete={handleDeleteTag} onRename={handleRenameTag}
         onUpdateMeta={handleUpdateTagMeta} onRenameGroup={handleRenameGroup}
