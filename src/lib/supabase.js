@@ -29,6 +29,12 @@ export async function getSession() {
   return data.session
 }
 
+// 调用自家后端接口（比如 /api/chat）时带上登录凭证，后端靠它确认是本人
+export async function getAccessToken() {
+  const session = await getSession()
+  return session?.access_token || ''
+}
+
 // ========== Records ==========
 
 export async function fetchRecords() {
@@ -103,15 +109,16 @@ export async function renameCustomTag(oldName, newName) {
   if (error) throw error
 }
 
+// 只在第一次使用（标签表完全为空）时塞入默认标签。
+// 之前每次打开都会补回缺的默认标签，导致删掉的默认标签刷新后又冒出来。
 export async function seedDefaultTags(defaults) {
   const existing = await fetchCustomTags()
-  const toInsert = defaults.filter(t => !existing.includes(t))
-  if (toInsert.length > 0) {
-    const { error } = await supabase
-      .from('custom_tags')
-      .insert(toInsert.map(name => ({ name })))
-    if (error) throw error
-  }
+  if (existing.length > 0) return existing
+  const { error } = await supabase
+    .from('custom_tags')
+    .insert(defaults.map(name => ({ name })))
+  if (error) throw error
+  return defaults
 }
 
 // ========== Image Upload ==========
@@ -133,11 +140,21 @@ export async function uploadImage(file) {
   return data.publicUrl
 }
 
-export async function deleteImage(url) {
-  const path = url.split('/clipboard-images/')[1]
-  if (path) {
-    await supabase.storage.from('clipboard-images').remove([path])
+// 从云端存储里删掉一个图片或文件（传它的公开链接）。
+// 删不掉也不报错：记录本身已经处理好了，残留文件不影响使用。
+export async function deleteStoredFile(url) {
+  const path = decodeURIComponent((url || '').split('/clipboard-images/')[1] || '')
+  if (!path) return
+  try {
+    const { error } = await supabase.storage.from('clipboard-images').remove([path])
+    if (error) console.warn('Storage delete failed:', error.message)
+  } catch (e) {
+    console.warn('Storage delete failed:', e)
   }
+}
+
+export async function deleteStoredFiles(urls) {
+  await Promise.all((urls || []).filter(Boolean).map(deleteStoredFile))
 }
 
 // ========== File Upload ==========

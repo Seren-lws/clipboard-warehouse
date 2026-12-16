@@ -1,9 +1,9 @@
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useRef, Fragment } from "react"
 import {
   fetchRecords, createRecord, updateRecord, deleteRecord,
   fetchCustomTags, addCustomTag, deleteCustomTag, renameCustomTag, seedDefaultTags,
-  uploadImage, uploadFile,
-  signIn, signOut, onAuthChange, getSession
+  uploadImage, uploadFile, deleteStoredFiles,
+  signIn, signOut, onAuthChange, getSession, getAccessToken
 } from "./lib/supabase"
 
 const DEFAULT_TAGS = [
@@ -19,18 +19,26 @@ const TAG_COLORS = {
 
 const getTagColor = (tag) => TAG_COLORS[tag] || "#B5A1D4"
 
-// Render **bold** and ==highlight== as React elements
-function renderFormatted(text) {
+// Mark search keyword (pink) inside a piece of plain text
+function highlightQuery(text, q) {
+  if (!q) return text
+  const parts = text.split(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")})`, "gi"))
+  return parts.map((p,i) => p.toLowerCase()===q.toLowerCase()
+    ? <mark key={i} style={{background:"#F5D6EE",color:"#5D4E60",borderRadius:3,padding:"0 2px"}}>{p}</mark> : p)
+}
+
+// Render **bold** and ==highlight== as React elements; optional q also marks search keyword
+function renderFormatted(text, q) {
   // Split by **bold** and ==highlight== patterns
-  const parts = text.split(/(\*\*[^*]+\*\*|==[^=]+==%?)/)
+  const parts = text.split(/(\*\*[^*]+\*\*|==[^=]+==)/)
   return parts.map((part, i) => {
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return <strong key={i} style={{fontWeight:700}}>{part.slice(2, -2)}</strong>
+    if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) {
+      return <strong key={i} style={{fontWeight:700}}>{highlightQuery(part.slice(2, -2), q)}</strong>
     }
-    if (part.startsWith("==") && part.endsWith("==")) {
-      return <mark key={i} style={{background:"#FCEABB",color:"#5D4E60",borderRadius:3,padding:"0 2px"}}>{part.slice(2, -2)}</mark>
+    if (part.length > 4 && part.startsWith("==") && part.endsWith("==")) {
+      return <mark key={i} style={{background:"#FCEABB",color:"#5D4E60",borderRadius:3,padding:"0 2px"}}>{highlightQuery(part.slice(2, -2), q)}</mark>
     }
-    return part
+    return <Fragment key={i}>{highlightQuery(part, q)}</Fragment>
   })
 }
 
@@ -113,10 +121,11 @@ function FormatTools({ text, onFormat }) {
 }
 
 /* ====== Tag Manager Modal ====== */
-function TagManager({ tags, onAdd, onDelete, onRename, onClose }) {
+function TagManager({ tags, tagCounts, onAdd, onDelete, onRename, onClose }) {
   const [v, setV] = useState("")
   const [editing, setEditing] = useState(null)
   const [editVal, setEditVal] = useState("")
+  const [confirmDel, setConfirmDel] = useState(null) // 正在确认删除的标签
 
   const startRename = (tag) => { setEditing(tag); setEditVal(tag) }
   const confirmRename = () => {
@@ -131,7 +140,7 @@ function TagManager({ tags, onAdd, onDelete, onRename, onClose }) {
       display:"flex",alignItems:"center",justifyContent:"center",backdropFilter:"blur(4px)"
     }} onClick={onClose}>
       <div onClick={e=>e.stopPropagation()} style={{
-        background:"#FFFBF7",borderRadius:20,padding:28,width:360,
+        background:"#FFFBF7",borderRadius:20,padding:28,width:"min(360px, 92vw)",
         boxShadow:"0 20px 60px rgba(93,78,96,0.2)"
       }}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
@@ -164,8 +173,24 @@ function TagManager({ tags, onAdd, onDelete, onRename, onClose }) {
                 <span onClick={()=>startRename(tag)} style={{flex:1,color:getTagColor(tag),cursor:"pointer",
                   fontWeight:500}}>{tag}</span>
               )}
-              <button onClick={()=>onDelete(tag)} style={{background:"none",border:"none",cursor:"pointer",
-                color:"#D4B8B8",padding:2,display:"flex",flexShrink:0,fontSize:16}}>×</button>
+              {confirmDel === tag ? (
+                <span style={{display:"flex",alignItems:"center",gap:4,flexShrink:0,fontSize:11}}>
+                  <span style={{color:"#A89585"}}>
+                    {tagCounts[tag] ? `${tagCounts[tag]}条记录会摘掉它` : "确定删除？"}
+                  </span>
+                  <button onClick={()=>{onDelete(tag);setConfirmDel(null)}} style={{
+                    background:"#C27070",color:"white",border:"none",borderRadius:6,
+                    padding:"2px 8px",cursor:"pointer",fontSize:11,fontWeight:600
+                  }}>删除</button>
+                  <button onClick={()=>setConfirmDel(null)} style={{
+                    background:"#F0EAE4",color:"#8A7A6D",border:"none",borderRadius:6,
+                    padding:"2px 8px",cursor:"pointer",fontSize:11,fontWeight:500
+                  }}>取消</button>
+                </span>
+              ) : (
+                <button onClick={()=>setConfirmDel(tag)} title="删除标签" style={{background:"none",border:"none",cursor:"pointer",
+                  color:"#D4B8B8",padding:2,display:"flex",flexShrink:0,fontSize:16}}>×</button>
+              )}
             </div>
           ))}
         </div>
@@ -309,14 +334,9 @@ function RecordCard({ record, onPin, onFavorite, onDelete, onCopy, onEdit, onPre
   const [exp, setExp] = useState(false)
   const [confirmDel, setConfirmDel] = useState(false)
   const isLong = record.content.length > 150
-  const txt = isLong && !exp ? record.content.slice(0,150)+"…" : record.content
-
-  const hl = (text, q) => {
-    if (!q) return text
-    const parts = text.split(new RegExp(`(${q.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")})`, "gi"))
-    return parts.map((p,i) => p.toLowerCase()===q.toLowerCase()
-      ? <mark key={i} style={{background:"#F5D6EE",color:"#5D4E60",borderRadius:3,padding:"0 2px"}}>{p}</mark> : p)
-  }
+  // 搜索时自动展开全文，免得命中的字被截在「…」后面
+  const showFull = exp || !!sq
+  const txt = isLong && !showFull ? record.content.slice(0,150)+"…" : record.content
 
   return (
     <div style={{
@@ -360,8 +380,8 @@ function RecordCard({ record, onPin, onFavorite, onDelete, onCopy, onEdit, onPre
       </div>
       <div style={{fontSize:14,lineHeight:1.75,color:"#4A3F4A",whiteSpace:"pre-wrap",wordBreak:"break-word",
         marginBottom: (record.tags.length>0||(record.images||[]).length>0)?10:0}}>
-        {sq ? hl(txt, sq) : renderFormatted(txt)}
-        {isLong && <button onClick={()=>setExp(!exp)} style={{
+        {renderFormatted(txt, sq)}
+        {isLong && !sq && <button onClick={()=>setExp(!exp)} style={{
           background:"none",border:"none",color:"#D4A5C9",cursor:"pointer",fontSize:12,padding:"0 4px",fontWeight:500
         }}>{exp?"收起":"展开"}</button>}
       </div>
@@ -435,9 +455,10 @@ function AiChat({ records, allTags, onClose }) {
       }).join("\n\n---\n\n")
 
     try {
+      const token = await getAccessToken()
       const res = await fetch("/api/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
         body: JSON.stringify({
           messages: [
             { role: "system", content: "你是一个私人笔记助手。用户会给你一些笔记内容作为参考，请根据这些内容回答用户的问题。回答要简洁、有洞察力、温柔。如果笔记内容不足以回答问题，请如实说明。" },
@@ -634,6 +655,9 @@ function MainApp() {
   const [showNotes, setShowNotes] = useState(false)
   const [imgFiles, setImgFiles] = useState([]) // { file, preview }
   const [docFiles, setDocFiles] = useState([]) // { file, name }
+  // 编辑时：这条记录原有的图片/文件里，还要保留的那些（点 × 就从这里去掉）
+  const [keptImages, setKeptImages] = useState([])
+  const [keptFiles, setKeptFiles] = useState([])
   const [view, setView] = useState("list")
   const [filterTag, setFilterTag] = useState(null)
   const [calendarDate, setCalendarDate] = useState(null)
@@ -661,9 +685,9 @@ function MainApp() {
   useEffect(() => {
     (async () => {
       try {
-        // Seed default tags on first run
-        await seedDefaultTags(DEFAULT_TAGS)
-        const [recs, ct] = await Promise.all([fetchRecords(), fetchCustomTags()])
+        // 只在第一次使用时塞默认标签；之后删掉的默认标签不会再自己回来
+        const [recs] = await Promise.all([fetchRecords(), seedDefaultTags(DEFAULT_TAGS)])
+        const ct = await fetchCustomTags()
         setRecords(recs)
         setCustomTags(ct)
       } catch (e) { console.error("Load error:", e) }
@@ -684,13 +708,17 @@ function MainApp() {
     ta.style.overflowY = sh > maxH ? "auto" : "hidden"
   }, [inputText])
 
+  // 有没有能保存的东西（编辑时，保留下来的旧图片/文件也算）
+  const hasContent = !!(inputText.trim() || imgFiles.length > 0 || docFiles.length > 0 ||
+    (editing && (keptImages.length > 0 || keptFiles.length > 0)))
+
   const flash = (msg) => {
     setToast({ msg, show: true })
     setTimeout(() => setToast(t => ({ ...t, show: false })), 1800)
   }
 
   const handleSave = async () => {
-    if ((!inputText.trim() && imgFiles.length === 0 && docFiles.length === 0) || saving) return
+    if (!hasContent || saving) return
     setSaving(true)
     try {
       // Upload images
@@ -705,9 +733,9 @@ function MainApp() {
         const info = await uploadFile(file)
         uploadedFiles.push(info)
       }
-      // Keep existing when editing
-      const existingImages = editing?.images || []
-      const existingFiles = editing?.files || []
+      // 编辑时：只保留没被点掉的旧图片/旧文件
+      const existingImages = editing ? keptImages : []
+      const existingFiles = editing ? keptFiles : []
       const allImages = [...existingImages, ...imageUrls]
       const allFiles = [...existingFiles, ...uploadedFiles]
 
@@ -716,7 +744,11 @@ function MainApp() {
           content: inputText, tags: selectedTags, images: allImages, notes: inputNotes, files: allFiles
         })
         setRecords(prev => prev.map(r => r.id === editing.id ? updated : r))
-        setEditing(null)
+        // 记录更新成功后，再把被点掉的旧图片/文件从云端删掉
+        const removedImages = (editing.images || []).filter(u => !keptImages.includes(u))
+        const removedFiles = (editing.files || []).filter(f => !keptFiles.some(k => k.url === f.url)).map(f => f.url)
+        deleteStoredFiles([...removedImages, ...removedFiles])
+        setEditing(null); setKeptImages([]); setKeptFiles([])
         flash("已更新 ✨")
       } else {
         const rec = await createRecord({
@@ -749,8 +781,12 @@ function MainApp() {
 
   const handleDelete = async (id) => {
     try {
+      const rec = records.find(r => r.id === id)
       await deleteRecord(id)
       setRecords(prev => prev.filter(r => r.id !== id))
+      // 记录删掉后，顺手把它的图片和文件从云端清掉，不再占空间
+      if (rec) deleteStoredFiles([...(rec.images || []), ...(rec.files || []).map(f => f.url)])
+      if (editing?.id === id) cancelEdit()
       flash("已删除")
     } catch (e) { flash("删除失败") }
   }
@@ -783,7 +819,8 @@ function MainApp() {
 
   const handleEdit = (record) => {
     setEditing(record); setInputText(record.content); setInputNotes(record.notes || "")
-    setSelectedTags([...record.tags]); setImgFiles([])
+    setSelectedTags([...record.tags]); setImgFiles([]); setDocFiles([])
+    setKeptImages([...(record.images || [])]); setKeptFiles([...(record.files || [])])
     if (record.notes) setShowNotes(true)
     window.scrollTo({ top: 0, behavior: "smooth" })
   }
@@ -802,6 +839,7 @@ function MainApp() {
 
   const cancelEdit = () => {
     setEditing(null); setInputText(""); setInputNotes(""); setSelectedTags([]); setImgFiles([]); setDocFiles([]); setShowNotes(false)
+    setKeptImages([]); setKeptFiles([])
   }
 
   const handleAddTag = async (name) => {
@@ -816,6 +854,14 @@ function MainApp() {
     try {
       await deleteCustomTag(name)
       setCustomTags(prev => prev.filter(t => t !== name))
+      // 同时从用过它的记录上摘掉，免得留下筛选里找不到的「幽灵标签」
+      const affected = records.filter(r => r.tags.includes(name))
+      await Promise.all(affected.map(r => updateRecord(r.id, { tags: r.tags.filter(t => t !== name) })))
+      setRecords(prev => prev.map(r => r.tags.includes(name)
+        ? { ...r, tags: r.tags.filter(t => t !== name) } : r))
+      setSelectedTags(prev => prev.filter(t => t !== name))
+      if (filterTag === name) setFilterTag(null)
+      flash(affected.length ? `已删除，${affected.length}条记录已摘掉这个标签` : "已删除")
     } catch (e) { flash("删除失败") }
   }
 
@@ -832,6 +878,8 @@ function MainApp() {
       }
       setRecords(prev => prev.map(r => r.tags.includes(oldName)
         ? { ...r, tags: r.tags.map(t => t === oldName ? newName : t) } : r))
+      setSelectedTags(prev => prev.map(t => t === oldName ? newName : t))
+      if (filterTag === oldName) setFilterTag(newName)
       flash("已重命名 ✨")
     } catch (e) { flash("重命名失败") }
   }
@@ -857,7 +905,6 @@ function MainApp() {
   const tagCounts = {}
   records.forEach(r => r.tags.forEach(t => { tagCounts[t] = (tagCounts[t]||0)+1 }))
 
-  const hasContent = inputText.trim() || imgFiles.length > 0 || docFiles.length > 0
 
   return (
     <div style={{minHeight:"100vh",background:"#FBF6F1",maxWidth:520,margin:"0 auto",position:"relative"}}>
@@ -953,10 +1000,15 @@ function MainApp() {
                 display:"flex",alignItems:"center",justifyContent:"center"}}>×</button>
             </div>)}
           </div>}
-          {/* Existing images when editing */}
-          {editing && editing.images && editing.images.length > 0 && <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:8}}>
-            {editing.images.map((img,i) => <img key={i} src={img} style={{
-              width:56,height:56,objectFit:"cover",borderRadius:10,border:"1px solid #F0E6DF",opacity:0.7}}/>)}
+          {/* Existing images when editing (点 × 去掉，点「更新」后生效) */}
+          {editing && keptImages.length > 0 && <div style={{display:"flex",gap:8,flexWrap:"wrap",marginTop:8}}>
+            {keptImages.map(img => <div key={img} style={{position:"relative"}}>
+              <img src={img} style={{width:56,height:56,objectFit:"cover",borderRadius:10,border:"1px solid #F0E6DF"}}/>
+              <button onClick={()=>setKeptImages(prev=>prev.filter(u=>u!==img))} title="移除这张图" style={{
+                position:"absolute",top:-4,right:-4,width:18,height:18,borderRadius:9,
+                background:"#D4A5C9",color:"white",border:"none",cursor:"pointer",fontSize:10,
+                display:"flex",alignItems:"center",justifyContent:"center"}}>×</button>
+            </div>)}
           </div>}
           {/* Pending doc files */}
           {docFiles.length > 0 && <div style={{display:"flex",flexDirection:"column",gap:4,marginTop:8}}>
@@ -968,10 +1020,12 @@ function MainApp() {
             </div>)}
           </div>}
           {/* Existing files when editing */}
-          {editing && editing.files && editing.files.length > 0 && <div style={{display:"flex",flexDirection:"column",gap:4,marginTop:8}}>
-            {editing.files.map((f,i) => <div key={i} style={{display:"flex",alignItems:"center",gap:8,
+          {editing && keptFiles.length > 0 && <div style={{display:"flex",flexDirection:"column",gap:4,marginTop:8}}>
+            {keptFiles.map(f => <div key={f.url} style={{display:"flex",alignItems:"center",gap:8,
               padding:"6px 10px",background:"#F0EAE4",borderRadius:8,fontSize:12,color:"#8A7A6D"}}>
-              <I.File/><span>{f.name}</span>
+              <I.File/><span style={{flex:1,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.name}</span>
+              <button onClick={()=>setKeptFiles(prev=>prev.filter(k=>k.url!==f.url))} title="移除这个文件" style={{
+                background:"none",border:"none",cursor:"pointer",color:"#D4B8B8",fontSize:14,padding:0}}>×</button>
             </div>)}
           </div>}
           {/* Tags */}
@@ -1135,7 +1189,7 @@ function MainApp() {
       </div>
 
       <Toast message={toast.msg} visible={toast.show}/>
-      {showTagManager && <TagManager tags={allTags}
+      {showTagManager && <TagManager tags={allTags} tagCounts={tagCounts}
         onAdd={handleAddTag} onDelete={handleDeleteTag} onRename={handleRenameTag}
         onClose={()=>setShowTagManager(false)}/>}
       {showExport && <ExportModal records={records} filterTag={filterTag}

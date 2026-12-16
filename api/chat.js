@@ -1,12 +1,29 @@
+// 只有登录了剪贴板仓库的人才能用这个接口，免得别人拿网址白嫖 AI 额度。
+// 前端会带上登录凭证（Authorization: Bearer xxx），这里拿去问 Supabase「这是不是有效的登录」。
+async function isLoggedIn(req) {
+  const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
+  const anonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY
+  const auth = req.headers.authorization || ''
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : ''
+  if (!supabaseUrl || !anonKey || !token) return false
+  try {
+    const r = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      headers: { apikey: anonKey, Authorization: `Bearer ${token}` }
+    })
+    return r.ok
+  } catch {
+    return false
+  }
+}
+
 export default async function handler(req, res) {
-  // CORS
-  res.setHeader('Access-Control-Allow-Origin', '*')
-  res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type')
-  if (req.method === 'OPTIONS') return res.status(200).end()
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' })
 
-  const { messages } = req.body
+  if (!(await isLoggedIn(req))) {
+    return res.status(401).json({ error: '登录已失效，请重新登录后再试' })
+  }
+
+  const { messages } = req.body || {}
   if (!messages || !Array.isArray(messages)) {
     return res.status(400).json({ error: 'messages is required' })
   }
