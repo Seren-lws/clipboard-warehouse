@@ -143,6 +143,8 @@ const I = {
   Heart: ({f}) => <svg width="15" height="15" viewBox="0 0 24 24" fill={f?"currentColor":"none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>,
   Ai: () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2l2.4 7.4H22l-6 4.6 2.3 7L12 16.4 5.7 21l2.3-7L2 9.4h7.6z"/></svg>,
   File: () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>,
+  Refresh: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>,
+  Up: () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15"/></svg>,
   Check: () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><polyline points="8 12 11 15 16 9"/></svg>,
   Chart: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="6" y1="20" x2="6" y2="13"/><line x1="12" y1="20" x2="12" y2="5"/><line x1="18" y1="20" x2="18" y2="10"/></svg>,
   Clip: () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>,
@@ -1140,9 +1142,63 @@ function MainApp() {
         setRecords(recs)
         setTagList(tags)
         setTagMetaReady(metaReady)
+        lastRefreshRef.current = Date.now()
       } catch (e) { console.error("Load error:", e) }
       setLoading(false)
     })()
+  }, [])
+
+  // ---- 刷新：重新拿最新的记录和标签，不重载页面（正在写的内容、选好的标签都不动）----
+  const [refreshing, setRefreshing] = useState(false)
+  const lastRefreshRef = useRef(0)
+  const busyRef = useRef(false)      // 正在保存时不刷新，免得刚存的那条被旧数据盖掉
+  const refreshingRef = useRef(false)
+  busyRef.current = saving || batchSaving
+
+  const refreshData = async (silent) => {
+    if (refreshingRef.current || busyRef.current) return
+    refreshingRef.current = true
+    if (!silent) setRefreshing(true)
+    try {
+      const [recs, { tags, metaReady }] = await Promise.all([fetchRecords(), fetchCustomTags()])
+      if (!busyRef.current) {
+        setRecords(recs)
+        setTagList(tags)
+        setTagMetaReady(metaReady)
+        // 别处删掉的记录，从多选里去掉
+        const ids = new Set(recs.map(r => r.id))
+        setSelectedIds(prev => new Set([...prev].filter(id => ids.has(id))))
+      }
+      lastRefreshRef.current = Date.now()
+      if (!silent) flash("已刷新 ✿")
+    } catch (e) {
+      console.error("Refresh error:", e)
+      if (!silent) flash("刷新失败，检查一下网络")
+    }
+    refreshingRef.current = false
+    if (!silent) setRefreshing(false)
+  }
+  const refreshDataRef = useRef(refreshData)
+  refreshDataRef.current = refreshData
+
+  // 从后台切回来时（比如在电脑上记了一条，再打开手机），超过 30 秒没刷新就悄悄刷新一次
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastRefreshRef.current > 30000) {
+        refreshDataRef.current(true)
+      }
+    }
+    document.addEventListener("visibilitychange", onVisible)
+    return () => document.removeEventListener("visibilitychange", onVisible)
+  }, [])
+
+  // ---- 回到顶部：往下翻一段后才出现 ----
+  const [showTop, setShowTop] = useState(false)
+  useEffect(() => {
+    const onScroll = () => setShowTop(window.scrollY > 600)
+    onScroll()
+    window.addEventListener("scroll", onScroll, { passive: true })
+    return () => window.removeEventListener("scroll", onScroll)
   }, [])
 
   useEffect(() => { if (showSearch && searchRef.current) searchRef.current.focus() }, [showSearch])
@@ -1480,6 +1536,10 @@ function MainApp() {
               background:showSearch?"#5D4E60":"transparent",color:showSearch?"white":"#B39DAD",
               cursor:"pointer",display:"flex",alignItems:"center",transition:"all 0.2s"
             }}><I.Search/></button>
+            <button onClick={()=>refreshData(false)} disabled={refreshing} title="刷新" style={{
+              padding:"6px 8px",borderRadius:10,border:"none",background:"transparent",
+              color:"#B39DAD",cursor:refreshing?"default":"pointer",display:"flex",alignItems:"center"
+            }}><span style={{display:"flex",animation:refreshing?"spin 0.8s linear infinite":"none"}}><I.Refresh/></span></button>
             <button onClick={()=>setShowExport(true)} style={{
               padding:"6px 8px",borderRadius:10,border:"none",background:"transparent",
               color:"#B39DAD",cursor:"pointer",display:"flex",alignItems:"center"
@@ -1843,6 +1903,19 @@ function MainApp() {
         <br/><button onClick={()=>signOut()} style={{fontSize:11,color:"#C9B8BF",background:"none",
           border:"none",cursor:"pointer",marginTop:4,textDecoration:"underline"}}>退出登录</button>
       </div>
+
+      {/* 回到顶部：贴着内容区右边；多选时往上挪，不挡底部操作栏 */}
+      <button onClick={()=>window.scrollTo({ top: 0, behavior: "smooth" })} title="回到顶部" aria-label="回到顶部" style={{
+        position:"fixed",zIndex:55,
+        right:"max(16px, calc((100vw - 520px) / 2 + 16px))",
+        bottom:`calc(${selectMode && view!=="review" ? 84 : 24}px + env(safe-area-inset-bottom, 0px))`,
+        width:42,height:42,borderRadius:21,border:"1px solid #EDE2DC",
+        background:"rgba(255,251,247,0.95)",color:"#B39DAD",cursor:"pointer",
+        display:"flex",alignItems:"center",justifyContent:"center",
+        boxShadow:"0 4px 16px rgba(180,160,170,0.25)",backdropFilter:"blur(6px)",
+        opacity:showTop?1:0,transform:`translateY(${showTop?0:12}px)`,
+        pointerEvents:showTop?"auto":"none",transition:"opacity 0.25s, transform 0.25s, bottom 0.25s"
+      }}><I.Up/></button>
 
       <Toast message={toast.msg} visible={toast.show} bottom={selectMode ? 90 : 40}/>
       {showTagManager && <TagManager tagList={tagList} tagCounts={tagCounts} metaReady={tagMetaReady}
